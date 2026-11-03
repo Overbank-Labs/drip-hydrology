@@ -1,0 +1,7 @@
+[workspace]
+members = [
+    "crates/drip-core",
+    "crates/drip-cli",
+    "crates/drip-py",
+]
+resolver = "2"

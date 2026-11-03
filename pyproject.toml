@@ -1,0 +1,35 @@
+[build-system]
+requires = ["maturin>=1.5,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "drip-hydrology"
+version = "0.1.0"
+description = "Fast, modular, physically-based hydrology playground in Rust with Python bindings"
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [{ name = "Kel Markert" }]
+dependencies = [
+    "numpy>=1.24",
+]
+
+[project.optional-dependencies]
+ai = [
+    "openai>=1.0.0",
+]
+geo = [
+    "xarray>=2023.0",
+    "pandas>=2.0",
+]
+test = [
+    "pytest>=7.0",
+]
+
+[project.scripts]
+drip-mcp = "drip.mcp:main"
+
+[tool.maturin]
+manifest-path = "crates/drip-py/Cargo.toml"
+python-source = "python"
+module-name = "drip._drip"
+features = ["pyo3/extension-module"]

@@ -1,0 +1,15 @@
+[package]
+name = "drip-py"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "_drip"
+crate-type = ["cdylib"]
+
+[dependencies]
+drip-core = { path = "../drip-core" }
+pyo3 = { version = "0.23", features = ["extension-module"] }
+numpy = "0.23"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
