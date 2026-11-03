@@ -20,6 +20,7 @@ pub enum CanopyOption {
 pub enum SnowOption {
     TempIndex,
     TempIndexRad,
+    #[serde(rename = "energy_balance_2layer")]
     EnergyBalance2Layer,
 }
 
@@ -37,6 +38,7 @@ pub enum EtOption {
 pub enum InfiltrationOption {
     VicVariableInfiltration,
     GreenAmpt,
+    #[serde(rename = "richards_1d_finite_vol")]
     Richards1DFiniteVol,
     CurveNumber,
 }

@@ -1,6 +1,358 @@
+use drip_core::{
+    export_catalog_json, BaseflowOption, CanopyOption, DripModel, EtOption, Forcing, GroundwaterOption,
+    InfiltrationOption, LateralGwOption, ModelConfig, PercolationOption, RainSnowOption,
+    RoutingOption, SnowOption, StreamAquiferOption,
+};
+use numpy::{PyArray1, PyReadonlyArray1};
 use pyo3::prelude::*;
+use pyo3::types::PyDict;
+
+/// Parse string into RainSnowOption
+fn parse_rain_snow(s: &str) -> PyResult<RainSnowOption> {
+    match s.to_lowercase().as_str() {
+        "threshold" => Ok(RainSnowOption::Threshold),
+        "linear_ramp" => Ok(RainSnowOption::LinearRamp),
+        "wet_bulb" => Ok(RainSnowOption::WetBulb),
+        _ => Err(pyo3::exceptions::PyValueError::new_err(format!("Invalid rain_snow option: {s}"))),
+    }
+}
+
+/// Parse string into CanopyOption
+fn parse_canopy(s: &str) -> PyResult<CanopyOption> {
+    match s.to_lowercase().as_str() {
+        "bucket" => Ok(CanopyOption::Bucket),
+        "rutter" => Ok(CanopyOption::Rutter),
+        _ => Err(pyo3::exceptions::PyValueError::new_err(format!("Invalid canopy option: {s}"))),
+    }
+}
+
+/// Parse string into SnowOption
+fn parse_snow(s: &str) -> PyResult<SnowOption> {
+    match s.to_lowercase().as_str() {
+        "temp_index" => Ok(SnowOption::TempIndex),
+        "temp_index_rad" => Ok(SnowOption::TempIndexRad),
+        "energy_balance_2layer" => Ok(SnowOption::EnergyBalance2Layer),
+        _ => Err(pyo3::exceptions::PyValueError::new_err(format!("Invalid snow option: {s}"))),
+    }
+}
+
+/// Parse string into EtOption
+fn parse_et(s: &str) -> PyResult<EtOption> {
+    match s.to_lowercase().as_str() {
+        "penman_monteith" => Ok(EtOption::PenmanMonteith),
+        "priestley_taylor" => Ok(EtOption::PriestleyTaylor),
+        "hargreaves" => Ok(EtOption::Hargreaves),
+        "passthrough" => Ok(EtOption::Passthrough),
+        _ => Err(pyo3::exceptions::PyValueError::new_err(format!("Invalid et option: {s}"))),
+    }
+}
+
+/// Parse string into InfiltrationOption
+fn parse_infiltration(s: &str) -> PyResult<InfiltrationOption> {
+    match s.to_lowercase().as_str() {
+        "vic_variable_infiltration" | "vic" => Ok(InfiltrationOption::VicVariableInfiltration),
+        "green_ampt" => Ok(InfiltrationOption::GreenAmpt),
+        "curve_number" => Ok(InfiltrationOption::CurveNumber),
+        "richards_1d_finite_vol" => Ok(InfiltrationOption::Richards1DFiniteVol),
+        _ => Err(pyo3::exceptions::PyValueError::new_err(format!("Invalid infiltration option: {s}"))),
+    }
+}
+
+/// Parse string into PercolationOption
+fn parse_percolation(s: &str) -> PyResult<PercolationOption> {
+    match s.to_lowercase().as_str() {
+        "brooks_corey" => Ok(PercolationOption::BrooksCorey),
+        "van_genuchten" => Ok(PercolationOption::VanGenuchten),
+        "linear_bucket" => Ok(PercolationOption::LinearBucket),
+        _ => Err(pyo3::exceptions::PyValueError::new_err(format!("Invalid percolation option: {s}"))),
+    }
+}
+
+/// Parse string into BaseflowOption
+fn parse_baseflow(s: &str) -> PyResult<BaseflowOption> {
+    match s.to_lowercase().as_str() {
+        "arno" => Ok(BaseflowOption::Arno),
+        "topmodel" => Ok(BaseflowOption::Topmodel),
+        "linear_reservoir" => Ok(BaseflowOption::LinearReservoir),
+        "power_law" => Ok(BaseflowOption::PowerLaw),
+        _ => Err(pyo3::exceptions::PyValueError::new_err(format!("Invalid baseflow option: {s}"))),
+    }
+}
+
+/// Parse string into GroundwaterOption
+fn parse_groundwater(s: &str) -> PyResult<GroundwaterOption> {
+    match s.to_lowercase().as_str() {
+        "passive" => Ok(GroundwaterOption::Passive),
+        "linear_reservoir" => Ok(GroundwaterOption::LinearReservoir),
+        "nonlinear_power_law" => Ok(GroundwaterOption::NonlinearPowerLaw),
+        "unconfined_water_table" => Ok(GroundwaterOption::UnconfinedWaterTable),
+        "karst_dual_porosity" => Ok(GroundwaterOption::KarstDualPorosity),
+        _ => Err(pyo3::exceptions::PyValueError::new_err(format!("Invalid groundwater option: {s}"))),
+    }
+}
+
+/// Parse string into LateralGwOption
+fn parse_lateral_gw(s: &str) -> PyResult<LateralGwOption> {
+    match s.to_lowercase().as_str() {
+        "isolated" => Ok(LateralGwOption::Isolated),
+        "topographic_boussinesq" => Ok(LateralGwOption::TopographicBoussinesq),
+        "darcy_network" => Ok(LateralGwOption::DarcyNetwork),
+        _ => Err(pyo3::exceptions::PyValueError::new_err(format!("Invalid lateral_gw option: {s}"))),
+    }
+}
+
+/// Parse string into StreamAquiferOption
+fn parse_stream_aquifer(s: &str) -> PyResult<StreamAquiferOption> {
+    match s.to_lowercase().as_str() {
+        "one_way_gaining" => Ok(StreamAquiferOption::OneWayGaining),
+        "riverbed_conductance" => Ok(StreamAquiferOption::RiverbedConductance),
+        _ => Err(pyo3::exceptions::PyValueError::new_err(format!("Invalid stream_aquifer option: {s}"))),
+    }
+}
+
+/// Parse string into RoutingOption
+fn parse_routing(s: &str) -> PyResult<RoutingOption> {
+    match s.to_lowercase().as_str() {
+        "muskingum_cunge" => Ok(RoutingOption::MuskingumCunge),
+        "impulse_response" => Ok(RoutingOption::ImpulseResponse),
+        "kinematic_wave" => Ok(RoutingOption::KinematicWave),
+        "lumped_lag" => Ok(RoutingOption::LumpedLag),
+        _ => Err(pyo3::exceptions::PyValueError::new_err(format!("Invalid routing option: {s}"))),
+    }
+}
+
+#[pyclass(name = "ModelConfig")]
+#[derive(Clone)]
+pub struct PyModelConfig {
+    pub inner: ModelConfig,
+}
+
+#[pymethods]
+impl PyModelConfig {
+    #[new]
+    #[pyo3(signature = (
+        rain_snow = "threshold",
+        canopy = "bucket",
+        snow = "temp_index",
+        et = "penman_monteith",
+        infiltration = "vic_variable_infiltration",
+        percolation = "brooks_corey",
+        baseflow = "arno",
+        groundwater = "unconfined_water_table",
+        lateral_gw = "isolated",
+        stream_aquifer = "one_way_gaining",
+        routing = "muskingum_cunge",
+        dt_seconds = 86400.0,
+    ))]
+    fn new(
+        rain_snow: &str,
+        canopy: &str,
+        snow: &str,
+        et: &str,
+        infiltration: &str,
+        percolation: &str,
+        baseflow: &str,
+        groundwater: &str,
+        lateral_gw: &str,
+        stream_aquifer: &str,
+        routing: &str,
+        dt_seconds: f64,
+    ) -> PyResult<Self> {
+        let inner = ModelConfig {
+            rain_snow: parse_rain_snow(rain_snow)?,
+            canopy: parse_canopy(canopy)?,
+            snow: parse_snow(snow)?,
+            et: parse_et(et)?,
+            infiltration: parse_infiltration(infiltration)?,
+            percolation: parse_percolation(percolation)?,
+            baseflow: parse_baseflow(baseflow)?,
+            groundwater: parse_groundwater(groundwater)?,
+            lateral_gw: parse_lateral_gw(lateral_gw)?,
+            stream_aquifer: parse_stream_aquifer(stream_aquifer)?,
+            routing: parse_routing(routing)?,
+            dt_seconds,
+        };
+        Ok(Self { inner })
+    }
+
+    fn to_dict<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        let json_str = serde_json::to_string(&self.inner).map_err(|e| {
+            pyo3::exceptions::PyValueError::new_err(format!("Serialization error: {e}"))
+        })?;
+        let json_mod = py.import("json")?;
+        let parsed = json_mod.call_method1("loads", (json_str,))?;
+        Ok(parsed.downcast_into::<PyDict>()?)
+    }
+
+    fn __repr__(&self) -> String {
+        format!("{:#?}", self.inner)
+    }
+}
+
+#[pyclass(name = "Model")]
+pub struct PyModel {
+    pub inner: DripModel,
+}
+
+#[pymethods]
+impl PyModel {
+    #[new]
+    #[pyo3(signature = (config = None))]
+    fn new(config: Option<PyModelConfig>) -> PyResult<Self> {
+        let mut model = DripModel::lumped_default();
+        if let Some(cfg) = config {
+            model.config = cfg.inner;
+        }
+        Ok(Self { inner: model })
+    }
+
+    /// Single timestep step
+    #[pyo3(signature = (precip_mm, temp_c, solar_rad=200.0, vapor_press=1.2, wind_speed=2.0, pet=None))]
+    fn step<'py>(
+        &mut self,
+        py: Python<'py>,
+        precip_mm: f64,
+        temp_c: f64,
+        solar_rad: f64,
+        vapor_press: f64,
+        wind_speed: f64,
+        pet: Option<f64>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let f = Forcing {
+            precip_mm,
+            temp_c,
+            temp_min_c: temp_c - 5.0,
+            temp_max_c: temp_c + 5.0,
+            solar_rad_w_m2: solar_rad,
+            vapor_pressure_kpa: vapor_press,
+            wind_speed_m_s: wind_speed,
+            pet_mm: pet,
+        };
+
+        let out = self.inner.step(&[f]);
+        let dict = PyDict::new(py);
+
+        dict.set_item("outlet_streamflow_m3_s", out.reach_outflow_m3_s.last().copied().unwrap_or(0.0))?;
+        dict.set_item("reach_outflows", out.reach_outflow_m3_s)?;
+        dict.set_item("surface_runoff_mm", out.hru_surface_runoff_mm)?;
+        dict.set_item("et_mm", out.hru_et_mm)?;
+        dict.set_item("swe_mm", out.hru_swe_mm)?;
+        dict.set_item("aquifer_head_m", out.aquifer_head_m)?;
+        dict.set_item("mass_balance_error_m3", out.mass_balance.balance_error_m3)?;
+
+        Ok(dict)
+    }
+
+    /// Run full simulation across 1D NumPy arrays (precip, temp) releasing Python GIL
+    #[pyo3(signature = (precip_mm, temp_c, solar_rad=None, vapor_press=None, wind_speed=None, pet=None))]
+    fn run<'py>(
+        &mut self,
+        py: Python<'py>,
+        precip_mm: PyReadonlyArray1<'py, f64>,
+        temp_c: PyReadonlyArray1<'py, f64>,
+        solar_rad: Option<PyReadonlyArray1<'py, f64>>,
+        vapor_press: Option<PyReadonlyArray1<'py, f64>>,
+        wind_speed: Option<PyReadonlyArray1<'py, f64>>,
+        pet: Option<PyReadonlyArray1<'py, f64>>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let p_slice = precip_mm.as_slice()?;
+        let t_slice = temp_c.as_slice()?;
+        let n_steps = p_slice.len();
+
+        if t_slice.len() != n_steps {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "Precipitation and temperature arrays must have equal length",
+            ));
+        }
+
+        let rad_slice = solar_rad.as_ref().map(|a| a.as_slice()).transpose()?;
+        let vp_slice = vapor_press.as_ref().map(|a| a.as_slice()).transpose()?;
+        let ws_slice = wind_speed.as_ref().map(|a| a.as_slice()).transpose()?;
+        let pet_slice = pet.as_ref().map(|a| a.as_slice()).transpose()?;
+
+        // Build forcing series
+        let mut time_forcings = Vec::with_capacity(n_steps);
+        for t in 0..n_steps {
+            let p = p_slice[t];
+            let temp = t_slice[t];
+            let s_rad = rad_slice.map(|s| s[t]).unwrap_or(200.0);
+            let vp = vp_slice.map(|s| s[t]).unwrap_or(1.2);
+            let ws = ws_slice.map(|s| s[t]).unwrap_or(2.0);
+            let p_et = pet_slice.map(|s| s[t]);
+
+            let f = Forcing {
+                precip_mm: p,
+                temp_c: temp,
+                temp_min_c: temp - 4.0,
+                temp_max_c: temp + 4.0,
+                solar_rad_w_m2: s_rad,
+                vapor_pressure_kpa: vp,
+                wind_speed_m_s: ws,
+                pet_mm: p_et,
+            };
+            time_forcings.push(vec![f]);
+        }
+
+        // Run in Rust releasing GIL
+        let sim_out = py.allow_threads(|| self.inner.run(&time_forcings));
+
+        let dict = PyDict::new(py);
+        let outlet_arr = PyArray1::from_vec(py, sim_out.outlet_flow_m3_s);
+        let swe_arr = PyArray1::from_vec(py, sim_out.mean_swe_mm);
+        let sm_arr = PyArray1::from_vec(py, sim_out.mean_soil_moisture);
+
+        dict.set_item("streamflow_m3_s", outlet_arr)?;
+        dict.set_item("mean_swe_mm", swe_arr)?;
+        dict.set_item("mean_soil_moisture", sm_arr)?;
+        dict.set_item("cumulative_balance_error_m3", sim_out.cumulative_balance_error_m3)?;
+
+        Ok(dict)
+    }
+
+    #[getter]
+    fn streamflow(&self) -> Vec<f64> {
+        self.inner.reach_fluxes.iter().map(|f| f.outflow_m3_s).collect()
+    }
+
+    #[getter]
+    fn swe(&self) -> Vec<f64> {
+        self.inner.hrus_state.iter().map(|s| s.swe_mm).collect()
+    }
+
+    #[getter]
+    fn soil_moisture(&self) -> Vec<f64> {
+        let mut out = Vec::new();
+        for hru in &self.inner.hrus_state {
+            out.extend(&hru.soil_moisture_fraction);
+        }
+        out
+    }
+
+    fn state_json(&self) -> PyResult<String> {
+        serde_json::to_string(&self.inner).map_err(|e| {
+            pyo3::exceptions::PyValueError::new_err(format!("Serialization error: {e}"))
+        })
+    }
+
+    fn set_state_json(&mut self, json_str: &str) -> PyResult<()> {
+        let loaded: DripModel = serde_json::from_str(json_str).map_err(|e| {
+            pyo3::exceptions::PyValueError::new_err(format!("Deserialization error: {e}"))
+        })?;
+        self.inner = loaded;
+        Ok(())
+    }
+}
+
+/// Return JSON model schema
+#[pyfunction(name = "schema")]
+fn get_schema() -> String {
+    export_catalog_json()
+}
 
 #[pymodule]
-fn _drip(_m: &Bound<'_, PyModule>) -> PyResult<()> {
+fn _drip(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_class::<PyModelConfig>()?;
+    m.add_class::<PyModel>()?;
+    m.add_function(wrap_pyfunction!(get_schema, m)?)?;
     Ok(())
 }
