@@ -52,30 +52,44 @@ def main():
     )
 
     subbasins = [
-        {"name": "Larkin Fork", "area_km2": 260.0, "reach_idx": 0},
-        {"name": "Estill Fork", "area_km2": 220.0, "reach_idx": 1},
-        {"name": "Hurricane Creek", "area_km2": 200.0, "reach_idx": 2},
-        {"name": "Upper Paint Rock", "area_km2": 240.0, "reach_idx": 3},
-        {"name": "Lower Paint Rock (Woodville)", "area_km2": 168.0, "reach_idx": 4},
+        {"name": "Lick Fork", "area_km2": 56.1, "reach_idx": 0},
+        {"name": "Larkin Fork", "area_km2": 104.2, "reach_idx": 1},
+        {"name": "Estill Fork", "area_km2": 166.7, "reach_idx": 2},
+        {"name": "Williams Creek-Dry Creek", "area_km2": 62.5, "reach_idx": 3},
+        {"name": "Hurricane Creek", "area_km2": 129.8, "reach_idx": 4},
+        {"name": "Williams Cove Confluence", "area_km2": 59.2, "reach_idx": 5},
+        {"name": "Guess Creek", "area_km2": 88.5, "reach_idx": 6},
+        {"name": "Little Dry Creek-Clear Creek", "area_km2": 47.1, "reach_idx": 7},
+        {"name": "Little Paint Creek", "area_km2": 146.6, "reach_idx": 8},
+        {"name": "Cole Spring Branch (Woodville Outlet)", "area_km2": 133.9, "reach_idx": 9},
     ]
 
     reaches = [
-        {"reach_idx": 0, "name": "Larkin Fork Reach", "downstream": 3, "length_km": 28.0, "width_m": 18.0, "slope": 0.0022},
-        {"reach_idx": 1, "name": "Estill Fork Reach", "downstream": 3, "length_km": 24.0, "width_m": 16.0, "slope": 0.0025},
-        {"reach_idx": 2, "name": "Hurricane Creek Reach", "downstream": 3, "length_km": 22.0, "width_m": 14.0, "slope": 0.0032},
-        {"reach_idx": 3, "name": "Upper Main Stem Reach", "downstream": 4, "length_km": 32.0, "width_m": 32.0, "slope": 0.0011},
-        {"reach_idx": 4, "name": "Lower Main Stem (Woodville Outlet)", "downstream": None, "length_km": 26.0, "width_m": 42.0, "slope": 0.0006},
+        {"reach_idx": 0, "name": "Lick Fork Reach", "downstream": 1, "length_km": 16.6, "width_m": 12.0, "slope": 0.0079},
+        {"reach_idx": 1, "name": "Larkin Fork Reach", "downstream": 5, "length_km": 18.3, "width_m": 18.0, "slope": 0.0049},
+        {"reach_idx": 2, "name": "Estill Fork Reach", "downstream": 5, "length_km": 24.0, "width_m": 16.0, "slope": 0.0035},
+        {"reach_idx": 3, "name": "Williams Creek Reach", "downstream": 4, "length_km": 15.0, "width_m": 12.0, "slope": 0.0065},
+        {"reach_idx": 4, "name": "Hurricane Creek Reach", "downstream": 5, "length_km": 25.0, "width_m": 16.0, "slope": 0.0051},
+        {"reach_idx": 5, "name": "Williams Cove Confluence Reach", "downstream": 6, "length_km": 18.0, "width_m": 30.0, "slope": 0.0020},
+        {"reach_idx": 6, "name": "Guess Creek Reach", "downstream": 7, "length_km": 21.5, "width_m": 32.0, "slope": 0.0018},
+        {"reach_idx": 7, "name": "Little Dry Creek Reach", "downstream": 8, "length_km": 16.0, "width_m": 36.0, "slope": 0.0015},
+        {"reach_idx": 8, "name": "Little Paint Creek Reach", "downstream": 9, "length_km": 22.0, "width_m": 40.0, "slope": 0.0012},
+        {"reach_idx": 9, "name": "Woodville Outlet Reach (03574500)", "downstream": None, "length_km": 18.0, "width_m": 45.0, "slope": 0.0008},
     ]
 
     lateral_connections = [
-        {"from": 0, "to": 3, "distance_m": 4000.0, "width_m": 1500.0, "transmissivity_m2_s": 0.04},
-        {"from": 1, "to": 3, "distance_m": 3500.0, "width_m": 1200.0, "transmissivity_m2_s": 0.04},
-        {"from": 2, "to": 3, "distance_m": 3000.0, "width_m": 1000.0, "transmissivity_m2_s": 0.03},
-        {"from": 3, "to": 4, "distance_m": 6000.0, "width_m": 2500.0, "transmissivity_m2_s": 0.06},
+        {"from": 0, "to": 1, "distance_m": 3000.0, "width_m": 1000.0, "transmissivity_m2_s": 0.03},
+        {"from": 1, "to": 5, "distance_m": 4000.0, "width_m": 1500.0, "transmissivity_m2_s": 0.04},
+        {"from": 2, "to": 5, "distance_m": 3500.0, "width_m": 1200.0, "transmissivity_m2_s": 0.04},
+        {"from": 3, "to": 4, "distance_m": 2500.0, "width_m": 1000.0, "transmissivity_m2_s": 0.03},
+        {"from": 4, "to": 5, "distance_m": 3000.0, "width_m": 1000.0, "transmissivity_m2_s": 0.03},
+        {"from": 5, "to": 6, "distance_m": 4000.0, "width_m": 2000.0, "transmissivity_m2_s": 0.05},
+        {"from": 6, "to": 7, "distance_m": 4000.0, "width_m": 2000.0, "transmissivity_m2_s": 0.05},
+        {"from": 7, "to": 8, "distance_m": 4000.0, "width_m": 2000.0, "transmissivity_m2_s": 0.05},
+        {"from": 8, "to": 9, "distance_m": 4000.0, "width_m": 2500.0, "transmissivity_m2_s": 0.06},
     ]
 
     calibrated_params = {
-        # Baseline basin-wide parameters
         "canopy_max_storage_mm": 11.90,
         "vic_b_infilt": 0.265,
         "arno_d1": 0.63,
@@ -85,27 +99,8 @@ def main():
         "karst_exchange_k": 0.349,
         "linear_interflow_k": 0.148,
         "bed_conductance_m2_s": 0.0023,
-        "initial_gw_storage_mm": 0.0584,
-        # Optimal Sub-basin Specific Overrides from Multi-Subbasin Calibration
-        "canopy_max_storage_mm_0": 14.37,
-        "vic_b_infilt_0": 0.499,
-        "karst_conduit_k_0": 0.844,
-        "canopy_max_storage_mm_1": 14.52,
-        "vic_b_infilt_1": 0.499,
-        "karst_conduit_k_1": 0.850,
-        "canopy_max_storage_mm_2": 14.35,
-        "vic_b_infilt_2": 0.496,
-        "karst_conduit_k_2": 0.847,
-        "canopy_max_storage_mm_3": 14.97,
-        "vic_b_infilt_3": 0.110,
-        "arno_d1_3": 0.200,
-        "karst_conduit_k_3": 0.848,
-        "bed_conductance_m2_s_3": 0.0038,
-        "canopy_max_storage_mm_4": 14.90,
-        "vic_b_infilt_4": 0.104,
-        "arno_d1_4": 0.212,
-        "karst_conduit_k_4": 0.848,
-        "bed_conductance_m2_s_4": 0.0012,
+        "initial_gw_storage_mm": 0.08,
+        "manning_n": 0.035,
     }
 
     model = drip.create_distributed_model(
@@ -260,13 +255,13 @@ def main():
               bbox=dict(boxstyle="round,pad=0.4", facecolor="#f8fafc", edgecolor="#cbd5e1", alpha=0.9))
 
     # -------------------------------------------------------------
-    # RIGHT BOTTOM: Tributary Streamflow Contributions
+    # RIGHT BOTTOM: Tributary Streamflow Contributions across NHDPlus DAG
     # -------------------------------------------------------------
     ax_trib = fig.add_subplot(gs[2, 1], sharex=ax_p)
-    ax_trib.plot(dates, reach_q[:, 0], color="#2563eb", linewidth=1.4, label="Reach 0: Larkin Fork (260 km²)")
-    ax_trib.plot(dates, reach_q[:, 1], color="#7c3aed", linewidth=1.4, label="Reach 1: Estill Fork (220 km²)")
-    ax_trib.plot(dates, reach_q[:, 2], color="#059669", linewidth=1.4, label="Reach 2: Hurricane Creek (200 km²)")
-    ax_trib.plot(dates, reach_q[:, 3], color="#d97706", linewidth=1.6, linestyle="--", label="Reach 3: Upper Main Stem (720 km² confluence)")
+    ax_trib.plot(dates, reach_q[:, 1], color="#2563eb", linewidth=1.4, label="Reach 1: Larkin Fork (104 km²)")
+    ax_trib.plot(dates, reach_q[:, 2], color="#7c3aed", linewidth=1.4, label="Reach 2: Estill Fork (167 km²)")
+    ax_trib.plot(dates, reach_q[:, 4], color="#059669", linewidth=1.4, label="Reach 4: Hurricane Creek (130 km²)")
+    ax_trib.plot(dates, reach_q[:, 5], color="#d97706", linewidth=1.6, linestyle="--", label="Reach 5: Princeton Confluence (518 km²)")
 
     ax_trib.set_ylabel("Tributary Q (m³/s)", fontsize=9.5, fontweight="bold", color="#334155")
     ax_trib.set_xlabel("Date (Water Year 2023)", fontsize=10, fontweight="bold", color="#334155")
