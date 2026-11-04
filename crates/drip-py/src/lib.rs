@@ -461,111 +461,166 @@ impl PyModel {
         self.inner.reach_fluxes = vec![ReachFluxes::default(); n_reach];
     }
 
-    /// Set a model parameter by name
+    /// Set a model parameter by name (supports indexed subbasin/reach names, e.g. "canopy_max_storage_mm_0")
     fn set_param(&mut self, name: &str, val: f64) -> PyResult<()> {
-        match name {
+        let (base_name, target_idx) = if let Some(pos) = name.rfind('_') {
+            let suffix = &name[pos + 1..];
+            if let Ok(idx) = suffix.parse::<usize>() {
+                (&name[..pos], Some(idx))
+            } else {
+                (name, None)
+            }
+        } else {
+            (name, None)
+        };
+
+        match base_name {
             "area_m2" => {
-                for hru in &mut self.inner.hrus_params {
-                    hru.area_m2 = val;
-                }
-                for aq in &mut self.inner.aquifer_params {
-                    aq.area_m2 = val;
+                if let Some(i) = target_idx {
+                    if let Some(hru) = self.inner.hrus_params.get_mut(i) { hru.area_m2 = val; }
+                    if let Some(aq) = self.inner.aquifer_params.get_mut(i) { aq.area_m2 = val; }
+                } else {
+                    for hru in &mut self.inner.hrus_params { hru.area_m2 = val; }
+                    for aq in &mut self.inner.aquifer_params { aq.area_m2 = val; }
                 }
             }
             "initial_gw_storage_mm" => {
-                for aq in &mut self.inner.aquifer_state {
-                    aq.storage_mm = val;
-                    aq.deep_storage_mm = val * 0.5;
+                if let Some(i) = target_idx {
+                    if let Some(aq) = self.inner.aquifer_state.get_mut(i) {
+                        aq.storage_mm = val;
+                        aq.deep_storage_mm = val * 0.5;
+                    }
+                } else {
+                    for aq in &mut self.inner.aquifer_state {
+                        aq.storage_mm = val;
+                        aq.deep_storage_mm = val * 0.5;
+                    }
                 }
             }
             "reach_length_m" => {
-                for r in &mut self.inner.reach_params {
-                    r.length_m = val;
+                if let Some(i) = target_idx {
+                    if let Some(r) = self.inner.reach_params.get_mut(i) { r.length_m = val; }
+                } else {
+                    for r in &mut self.inner.reach_params { r.length_m = val; }
                 }
             }
             "reach_width_m" => {
-                for r in &mut self.inner.reach_params {
-                    r.bottom_width_m = val;
+                if let Some(i) = target_idx {
+                    if let Some(r) = self.inner.reach_params.get_mut(i) { r.bottom_width_m = val; }
+                } else {
+                    for r in &mut self.inner.reach_params { r.bottom_width_m = val; }
                 }
             }
             "reach_slope" => {
-                for r in &mut self.inner.reach_params {
-                    r.slope = val;
+                if let Some(i) = target_idx {
+                    if let Some(r) = self.inner.reach_params.get_mut(i) { r.slope = val; }
+                } else {
+                    for r in &mut self.inner.reach_params { r.slope = val; }
                 }
             }
             "canopy_max_storage_mm" => {
-                for hru in &mut self.inner.hrus_params {
-                    hru.canopy_max_storage_mm = val;
+                if let Some(i) = target_idx {
+                    if let Some(hru) = self.inner.hrus_params.get_mut(i) { hru.canopy_max_storage_mm = val; }
+                } else {
+                    for hru in &mut self.inner.hrus_params { hru.canopy_max_storage_mm = val; }
                 }
             }
             "vic_b_infilt" => {
-                for hru in &mut self.inner.hrus_params {
-                    hru.vic_b_infilt = val;
+                if let Some(i) = target_idx {
+                    if let Some(hru) = self.inner.hrus_params.get_mut(i) { hru.vic_b_infilt = val; }
+                } else {
+                    for hru in &mut self.inner.hrus_params { hru.vic_b_infilt = val; }
                 }
             }
             "green_ampt_ksat_mm_h" => {
-                for hru in &mut self.inner.hrus_params {
-                    hru.green_ampt_ksat_mm_h = val;
+                if let Some(i) = target_idx {
+                    if let Some(hru) = self.inner.hrus_params.get_mut(i) { hru.green_ampt_ksat_mm_h = val; }
+                } else {
+                    for hru in &mut self.inner.hrus_params { hru.green_ampt_ksat_mm_h = val; }
                 }
             }
             "linear_interflow_k" => {
-                for hru in &mut self.inner.hrus_params {
-                    hru.linear_interflow_k = val;
+                if let Some(i) = target_idx {
+                    if let Some(hru) = self.inner.hrus_params.get_mut(i) { hru.linear_interflow_k = val; }
+                } else {
+                    for hru in &mut self.inner.hrus_params { hru.linear_interflow_k = val; }
                 }
             }
             "arno_d1" => {
-                for hru in &mut self.inner.hrus_params {
-                    hru.arno_d1 = val;
+                if let Some(i) = target_idx {
+                    if let Some(hru) = self.inner.hrus_params.get_mut(i) { hru.arno_d1 = val; }
+                } else {
+                    for hru in &mut self.inner.hrus_params { hru.arno_d1 = val; }
                 }
             }
             "arno_d2" => {
-                for hru in &mut self.inner.hrus_params {
-                    hru.arno_d2 = val;
+                if let Some(i) = target_idx {
+                    if let Some(hru) = self.inner.hrus_params.get_mut(i) { hru.arno_d2 = val; }
+                } else {
+                    for hru in &mut self.inner.hrus_params { hru.arno_d2 = val; }
                 }
             }
             "arno_d3" => {
-                for hru in &mut self.inner.hrus_params {
-                    hru.arno_d3 = val;
+                if let Some(i) = target_idx {
+                    if let Some(hru) = self.inner.hrus_params.get_mut(i) { hru.arno_d3 = val; }
+                } else {
+                    for hru in &mut self.inner.hrus_params { hru.arno_d3 = val; }
                 }
             }
             "arno_d4" => {
-                for hru in &mut self.inner.hrus_params {
-                    hru.arno_d4 = val;
+                if let Some(i) = target_idx {
+                    if let Some(hru) = self.inner.hrus_params.get_mut(i) { hru.arno_d4 = val; }
+                } else {
+                    for hru in &mut self.inner.hrus_params { hru.arno_d4 = val; }
                 }
             }
             "snow_melt_factor_mm_c_d" => {
-                for hru in &mut self.inner.hrus_params {
-                    hru.snow_melt_factor_mm_c_d = val;
+                if let Some(i) = target_idx {
+                    if let Some(hru) = self.inner.hrus_params.get_mut(i) { hru.snow_melt_factor_mm_c_d = val; }
+                } else {
+                    for hru in &mut self.inner.hrus_params { hru.snow_melt_factor_mm_c_d = val; }
                 }
             }
             "baseflow_k" => {
-                for aq in &mut self.inner.aquifer_params {
-                    aq.baseflow_k = val;
+                if let Some(i) = target_idx {
+                    if let Some(aq) = self.inner.aquifer_params.get_mut(i) { aq.baseflow_k = val; }
+                } else {
+                    for aq in &mut self.inner.aquifer_params { aq.baseflow_k = val; }
                 }
             }
             "karst_exchange_k" => {
-                for aq in &mut self.inner.aquifer_params {
-                    aq.karst_exchange_k = val;
+                if let Some(i) = target_idx {
+                    if let Some(aq) = self.inner.aquifer_params.get_mut(i) { aq.karst_exchange_k = val; }
+                } else {
+                    for aq in &mut self.inner.aquifer_params { aq.karst_exchange_k = val; }
                 }
             }
             "karst_conduit_k" => {
-                for aq in &mut self.inner.aquifer_params {
-                    aq.karst_conduit_k = val;
+                if let Some(i) = target_idx {
+                    if let Some(aq) = self.inner.aquifer_params.get_mut(i) { aq.karst_conduit_k = val; }
+                } else {
+                    for aq in &mut self.inner.aquifer_params { aq.karst_conduit_k = val; }
                 }
             }
             "bed_conductance_m2_s" => {
-                for r in &mut self.inner.reach_params {
-                    r.bed_conductance_m2_s = val;
+                if let Some(i) = target_idx {
+                    if let Some(r) = self.inner.reach_params.get_mut(i) { r.bed_conductance_m2_s = val; }
+                } else {
+                    for r in &mut self.inner.reach_params { r.bed_conductance_m2_s = val; }
                 }
             }
             "manning_n" => {
-                for r in &mut self.inner.reach_params {
-                    r.manning_n = val;
+                if let Some(i) = target_idx {
+                    if let Some(r) = self.inner.reach_params.get_mut(i) { r.manning_n = val; }
+                } else {
+                    for r in &mut self.inner.reach_params { r.manning_n = val; }
                 }
             }
             "lag_steps" => {
-                for r in &mut self.inner.reach_params {
-                    r.lag_steps = val.max(0.0) as usize;
+                if let Some(i) = target_idx {
+                    if let Some(r) = self.inner.reach_params.get_mut(i) { r.lag_steps = val.max(0.0) as usize; }
+                } else {
+                    for r in &mut self.inner.reach_params { r.lag_steps = val.max(0.0) as usize; }
                 }
             }
             _ => {
@@ -585,6 +640,22 @@ impl PyModel {
             self.set_param(&key, val)?;
         }
         Ok(())
+    }
+
+    /// Get a specific HRU parameter value by index and name
+    fn get_hru_param(&self, hru_idx: usize, name: &str) -> PyResult<f64> {
+        let hru = self.inner.hrus_params.get(hru_idx).ok_or_else(|| {
+            pyo3::exceptions::PyIndexError::new_err(format!("Invalid HRU index: {hru_idx}"))
+        })?;
+        match name {
+            "area_m2" => Ok(hru.area_m2),
+            "canopy_max_storage_mm" => Ok(hru.canopy_max_storage_mm),
+            "vic_b_infilt" => Ok(hru.vic_b_infilt),
+            "linear_interflow_k" => Ok(hru.linear_interflow_k),
+            "arno_d1" => Ok(hru.arno_d1),
+            "arno_d2" => Ok(hru.arno_d2),
+            _ => Err(pyo3::exceptions::PyKeyError::new_err(format!("Unknown HRU parameter: {name}"))),
+        }
     }
 
     /// Get dictionary of current model parameter values

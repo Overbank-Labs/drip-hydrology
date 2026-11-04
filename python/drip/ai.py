@@ -161,6 +161,7 @@ def calibrate(
     observed_flow: np.ndarray,
     solar_rad: np.ndarray | None = None,
     parameter_bounds: dict[str, tuple[float, float]] | None = None,
+    initial_values: dict[str, float] | None = None,
     max_evals: int = 250,
     metric: str = "kge",
     area_scale: float = 1.0,
@@ -189,8 +190,14 @@ def calibrate(
     lows = np.array([parameter_bounds[k][0] for k in param_names])
     highs = np.array([parameter_bounds[k][1] for k in param_names])
 
-    # Initial guess: midpoint of bounds
-    current_x = (lows + highs) / 2.0
+    # Initial guess: from initial_values if provided, else midpoint of bounds
+    if initial_values:
+        current_x = np.array([
+            float(initial_values.get(k, (lows[i] + highs[i]) / 2.0))
+            for i, k in enumerate(param_names)
+        ])
+    else:
+        current_x = (lows + highs) / 2.0
     best_x = current_x.copy()
 
     def eval_candidate(x_vec: np.ndarray) -> float:

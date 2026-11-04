@@ -75,6 +75,7 @@ def main():
     ]
 
     calibrated_params = {
+        # Baseline basin-wide parameters
         "canopy_max_storage_mm": 11.90,
         "vic_b_infilt": 0.265,
         "arno_d1": 0.63,
@@ -84,7 +85,27 @@ def main():
         "karst_exchange_k": 0.349,
         "linear_interflow_k": 0.148,
         "bed_conductance_m2_s": 0.0023,
-        "initial_gw_storage_mm": 0.12,
+        "initial_gw_storage_mm": 0.0584,
+        # Optimal Sub-basin Specific Overrides from Multi-Subbasin Calibration
+        "canopy_max_storage_mm_0": 14.37,
+        "vic_b_infilt_0": 0.499,
+        "karst_conduit_k_0": 0.844,
+        "canopy_max_storage_mm_1": 14.52,
+        "vic_b_infilt_1": 0.499,
+        "karst_conduit_k_1": 0.850,
+        "canopy_max_storage_mm_2": 14.35,
+        "vic_b_infilt_2": 0.496,
+        "karst_conduit_k_2": 0.847,
+        "canopy_max_storage_mm_3": 14.97,
+        "vic_b_infilt_3": 0.110,
+        "arno_d1_3": 0.200,
+        "karst_conduit_k_3": 0.848,
+        "bed_conductance_m2_s_3": 0.0038,
+        "canopy_max_storage_mm_4": 14.90,
+        "vic_b_infilt_4": 0.104,
+        "arno_d1_4": 0.212,
+        "karst_conduit_k_4": 0.848,
+        "bed_conductance_m2_s_4": 0.0012,
     }
 
     model = drip.create_distributed_model(
