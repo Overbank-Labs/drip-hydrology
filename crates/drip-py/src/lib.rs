@@ -1,7 +1,8 @@
 use drip_core::{
-    export_catalog_json, BaseflowOption, CanopyOption, DripModel, EtOption, Forcing, GroundwaterOption,
-    InfiltrationOption, LateralGwOption, ModelConfig, PercolationOption, RainSnowOption,
-    RoutingOption, SnowOption, StreamAquiferOption,
+    export_catalog_json, AquiferFluxes, AquiferState, BaseflowOption, CanopyOption, DripModel,
+    EtOption, Forcing, GroundwaterOption, HruFluxes, HruState, InfiltrationOption, LateralGwOption,
+    ModelConfig, PercolationOption, RainSnowOption, ReachFluxes, ReachState, RoutingOption,
+    SnowOption, StreamAquiferOption,
 };
 use numpy::{PyArray1, PyReadonlyArray1};
 use pyo3::prelude::*;
@@ -326,6 +327,150 @@ impl PyModel {
             out.extend(&hru.soil_moisture_fraction);
         }
         out
+    }
+
+    /// Reset internal states to default initial conditions for fresh simulation runs
+    fn reset(&mut self) {
+        let n_hru = self.inner.hrus_params.len();
+        let n_aq = self.inner.aquifer_params.len();
+        let n_reach = self.inner.reach_params.len();
+
+        self.inner.hrus_state = vec![HruState::default(); n_hru];
+        self.inner.aquifer_state = vec![AquiferState::default(); n_aq];
+        self.inner.reach_state = vec![ReachState::default(); n_reach];
+        self.inner.hrus_fluxes = vec![HruFluxes::default(); n_hru];
+        self.inner.aquifer_fluxes = vec![AquiferFluxes::default(); n_aq];
+        self.inner.reach_fluxes = vec![ReachFluxes::default(); n_reach];
+    }
+
+    /// Set a model parameter by name
+    fn set_param(&mut self, name: &str, val: f64) -> PyResult<()> {
+        match name {
+            "area_m2" => {
+                for hru in &mut self.inner.hrus_params {
+                    hru.area_m2 = val;
+                }
+            }
+            "canopy_max_storage_mm" => {
+                for hru in &mut self.inner.hrus_params {
+                    hru.canopy_max_storage_mm = val;
+                }
+            }
+            "vic_b_infilt" => {
+                for hru in &mut self.inner.hrus_params {
+                    hru.vic_b_infilt = val;
+                }
+            }
+            "green_ampt_ksat_mm_h" => {
+                for hru in &mut self.inner.hrus_params {
+                    hru.green_ampt_ksat_mm_h = val;
+                }
+            }
+            "linear_interflow_k" => {
+                for hru in &mut self.inner.hrus_params {
+                    hru.linear_interflow_k = val;
+                }
+            }
+            "arno_d1" => {
+                for hru in &mut self.inner.hrus_params {
+                    hru.arno_d1 = val;
+                }
+            }
+            "arno_d2" => {
+                for hru in &mut self.inner.hrus_params {
+                    hru.arno_d2 = val;
+                }
+            }
+            "arno_d3" => {
+                for hru in &mut self.inner.hrus_params {
+                    hru.arno_d3 = val;
+                }
+            }
+            "arno_d4" => {
+                for hru in &mut self.inner.hrus_params {
+                    hru.arno_d4 = val;
+                }
+            }
+            "snow_melt_factor_mm_c_d" => {
+                for hru in &mut self.inner.hrus_params {
+                    hru.snow_melt_factor_mm_c_d = val;
+                }
+            }
+            "baseflow_k" => {
+                for aq in &mut self.inner.aquifer_params {
+                    aq.baseflow_k = val;
+                }
+            }
+            "karst_exchange_k" => {
+                for aq in &mut self.inner.aquifer_params {
+                    aq.karst_exchange_k = val;
+                }
+            }
+            "karst_conduit_k" => {
+                for aq in &mut self.inner.aquifer_params {
+                    aq.karst_conduit_k = val;
+                }
+            }
+            "bed_conductance_m2_s" => {
+                for r in &mut self.inner.reach_params {
+                    r.bed_conductance_m2_s = val;
+                }
+            }
+            "manning_n" => {
+                for r in &mut self.inner.reach_params {
+                    r.manning_n = val;
+                }
+            }
+            "lag_steps" => {
+                for r in &mut self.inner.reach_params {
+                    r.lag_steps = val.max(0.0) as usize;
+                }
+            }
+            _ => {
+                return Err(pyo3::exceptions::PyKeyError::new_err(format!(
+                    "Unknown parameter name: {name}"
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// Set multiple parameters from a Python dictionary
+    fn set_params(&mut self, params: &Bound<'_, PyDict>) -> PyResult<()> {
+        for (k, v) in params.iter() {
+            let key: String = k.extract()?;
+            let val: f64 = v.extract()?;
+            self.set_param(&key, val)?;
+        }
+        Ok(())
+    }
+
+    /// Get dictionary of current model parameter values
+    fn get_params<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        let dict = PyDict::new(py);
+        if let Some(hru) = self.inner.hrus_params.first() {
+            dict.set_item("area_m2", hru.area_m2)?;
+            dict.set_item("canopy_max_storage_mm", hru.canopy_max_storage_mm)?;
+            dict.set_item("vic_b_infilt", hru.vic_b_infilt)?;
+            dict.set_item("green_ampt_ksat_mm_h", hru.green_ampt_ksat_mm_h)?;
+            dict.set_item("linear_interflow_k", hru.linear_interflow_k)?;
+            dict.set_item("arno_d1", hru.arno_d1)?;
+            dict.set_item("arno_d2", hru.arno_d2)?;
+            dict.set_item("arno_d3", hru.arno_d3)?;
+            dict.set_item("arno_d4", hru.arno_d4)?;
+            dict.set_item("snow_melt_factor_mm_c_d", hru.snow_melt_factor_mm_c_d)?;
+        }
+        if let Some(aq) = self.inner.aquifer_params.first() {
+            dict.set_item("baseflow_k", aq.baseflow_k)?;
+            dict.set_item("karst_exchange_k", aq.karst_exchange_k)?;
+            dict.set_item("karst_conduit_k", aq.karst_conduit_k)?;
+        }
+        if let Some(r) = self.inner.reach_params.first() {
+            dict.set_item("bed_conductance_m2_s", r.bed_conductance_m2_s)?;
+            dict.set_item("manning_n", r.manning_n)?;
+            dict.set_item("lag_steps", r.lag_steps)?;
+        }
+        Ok(dict)
     }
 
     fn state_json(&self) -> PyResult<String> {

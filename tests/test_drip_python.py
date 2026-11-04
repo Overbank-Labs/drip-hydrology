@@ -67,3 +67,38 @@ def test_schema_export():
     assert "physics_stages" in s
     assert "hru_parameters" in s
     assert "vic_variable_infiltration" in s
+
+
+def test_calibration_loop():
+    # Synthetic target with known parameters
+    model = drip.Model()
+    p = np.array([0.0, 10.0, 25.0, 5.0, 0.0, 15.0, 2.0, 0.0])
+    t = np.array([15.0, 14.0, 12.0, 13.0, 16.0, 14.0, 15.0, 17.0])
+
+    # Generate synthetic observations
+    model.set_param("canopy_max_storage_mm", 4.0)
+    model.set_param("vic_b_infilt", 0.15)
+    truth = model.run(p, t)["streamflow_m3_s"]
+
+    # Start from wrong initial guess
+    model.reset()
+    model.set_param("canopy_max_storage_mm", 1.0)
+    model.set_param("vic_b_infilt", 0.5)
+
+    best_params, eval_res = drip.calibrate(
+        model=model,
+        precip_mm=p,
+        temp_c=t,
+        observed_flow=truth,
+        parameter_bounds={
+            "canopy_max_storage_mm": (1.0, 6.0),
+            "vic_b_infilt": (0.05, 0.40),
+        },
+        max_evals=40,
+        metric="kge",
+        seed=1,
+    )
+
+    assert eval_res["metrics"]["kge"] > 0.85
+    assert "canopy_max_storage_mm" in best_params
+

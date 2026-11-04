@@ -152,3 +152,101 @@ def diagnose(simulated: np.ndarray, observed: np.ndarray) -> dict[str, Any]:
         "metrics": sigs,
         "diagnostic_notes": notes,
     }
+
+
+def calibrate(
+    model: Any,
+    precip_mm: np.ndarray,
+    temp_c: np.ndarray,
+    observed_flow: np.ndarray,
+    solar_rad: np.ndarray | None = None,
+    parameter_bounds: dict[str, tuple[float, float]] | None = None,
+    max_evals: int = 250,
+    metric: str = "kge",
+    area_scale: float = 1.0,
+    seed: int = 42,
+) -> tuple[dict[str, float], dict[str, Any]]:
+    """Calibrate model parameters using Dynamically Dimensioned Search (DDS).
+    
+    DDS (Tolson & Shoemaker, 2007) is an efficient, robust heuristic algorithm designed 
+    specifically for multi-parameter hydrological model calibration.
+    """
+    rng = np.random.default_rng(seed)
+
+    if parameter_bounds is None:
+        parameter_bounds = {
+            "canopy_max_storage_mm": (1.0, 8.0),
+            "vic_b_infilt": (0.02, 0.70),
+            "linear_interflow_k": (0.005, 0.20),
+            "arno_d1": (2.0, 40.0),
+            "arno_d2": (0.15, 0.85),
+            "baseflow_k": (0.002, 0.08),
+            "karst_conduit_k": (0.02, 0.40),
+            "karst_exchange_k": (0.005, 0.20),
+        }
+
+    param_names = list(parameter_bounds.keys())
+    lows = np.array([parameter_bounds[k][0] for k in param_names])
+    highs = np.array([parameter_bounds[k][1] for k in param_names])
+
+    # Initial guess: midpoint of bounds
+    current_x = (lows + highs) / 2.0
+    best_x = current_x.copy()
+
+    def eval_candidate(x_vec: np.ndarray) -> float:
+        model.reset()
+        for k, v in zip(param_names, x_vec):
+            model.set_param(k, float(v))
+        res = model.run(precip_mm, temp_c, solar_rad=solar_rad)
+        sim_q = res["streamflow_m3_s"] * area_scale
+        sigs = calculate_signatures(sim_q, observed_flow)
+        val = sigs.get(metric, -999.0)
+        return val
+
+    best_score = eval_candidate(best_x)
+
+    # DDS loop
+    r = 0.2  # perturbation parameter
+    for step in range(1, max_evals + 1):
+        # Probability of including each coordinate in perturbation
+        p = 1.0 - (np.log(step) / np.log(max_evals)) if max_evals > 1 else 1.0
+        mask = rng.random(len(param_names)) < p
+        if not np.any(mask):
+            mask[rng.integers(0, len(param_names))] = True
+
+        candidate_x = best_x.copy()
+        sigma = r * (highs - lows)
+        perturb = rng.normal(0.0, sigma)
+        candidate_x[mask] += perturb[mask]
+
+        # Reflection boundary condition
+        for i in range(len(param_names)):
+            if candidate_x[i] < lows[i]:
+                candidate_x[i] = lows[i] + (lows[i] - candidate_x[i])
+                if candidate_x[i] > highs[i]:
+                    candidate_x[i] = lows[i]
+            elif candidate_x[i] > highs[i]:
+                candidate_x[i] = highs[i] - (candidate_x[i] - highs[i])
+                if candidate_x[i] < lows[i]:
+                    candidate_x[i] = highs[i]
+
+        score = eval_candidate(candidate_x)
+        if score > best_score:
+            best_score = score
+            best_x = candidate_x.copy()
+
+    best_params = {k: float(v) for k, v in zip(param_names, best_x)}
+
+    # Final run with best parameters
+    model.reset()
+    for k, v in best_params.items():
+        model.set_param(k, v)
+    final_res = model.run(precip_mm, temp_c, solar_rad=solar_rad)
+    final_sim_q = final_res["streamflow_m3_s"] * area_scale
+    final_eval = diagnose(final_sim_q, observed_flow)
+    final_eval["simulated_flow"] = final_sim_q
+    final_eval["best_score"] = best_score
+    final_eval["metric"] = metric
+
+    return best_params, final_eval
+
