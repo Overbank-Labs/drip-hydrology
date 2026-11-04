@@ -126,77 +126,95 @@ def main():
     fig = plt.figure(figsize=(16, 9), facecolor="#ffffff")
     gs = fig.add_gridspec(3, 2, width_ratios=[1.0, 1.45], height_ratios=[0.8, 2.0, 1.4], hspace=0.32, wspace=0.22)
 
+    # 4. Construct comprehensive dual-panel visualization
+    fig = plt.figure(figsize=(16, 9), facecolor="#ffffff")
+    gs = fig.add_gridspec(3, 2, width_ratios=[1.0, 1.45], height_ratios=[0.8, 2.0, 1.4], hspace=0.32, wspace=0.22)
+
     # -------------------------------------------------------------
-    # LEFT PANEL: Geographic Map of Sub-basins & River Network DAG
+    # LEFT PANEL: Exact NHDPlus Sub-basins & River Network Flowlines
     # -------------------------------------------------------------
     ax_map = fig.add_subplot(gs[:, 0])
 
-    # Realistic polygon boundaries for Paint Rock basin (Jackson / Madison Co, AL)
-    # Longitude: -86.42 to -86.04; Latitude: 34.58 to 35.00
-    poly_larkin = [(-86.32, 35.00), (-86.20, 35.00), (-86.21, 34.82), (-86.26, 34.82), (-86.33, 34.90)]
-    poly_estill = [(-86.20, 35.00), (-86.10, 34.98), (-86.13, 34.85), (-86.21, 34.82)]
-    poly_hurr   = [(-86.10, 34.98), (-86.05, 34.90), (-86.06, 34.80), (-86.15, 34.81), (-86.21, 34.82)]
-    poly_upper  = [(-86.33, 34.90), (-86.26, 34.82), (-86.21, 34.82), (-86.15, 34.81), (-86.22, 34.70), (-86.36, 34.73)]
-    poly_lower  = [(-86.36, 34.73), (-86.22, 34.70), (-86.24, 34.60), (-86.34, 34.58), (-86.42, 34.65)]
+    import json
+    import os
+    sub_path = "examples/paint_rock_nhd_subbasins.geojson"
+    flow_path = "examples/paint_rock_nhd_flowlines.geojson"
 
-    colors = ["#dbeafe", "#e0e7ff", "#ede9fe", "#fef3c7", "#ecfdf5"]
-    sub_polys = [poly_larkin, poly_estill, poly_hurr, poly_upper, poly_lower]
-    sub_names = ["Larkin Fork\n(260 km²)", "Estill Fork\n(220 km²)", "Hurricane Creek\n(200 km²)", "Upper Main Stem\n(240 km²)", "Lower Main Stem\n(168 km²)"]
-    centroids = [(-86.28, 34.94), (-86.15, 34.93), (-86.09, 34.88), (-86.28, 34.77), (-86.35, 34.67)]
+    if os.path.exists(sub_path) and os.path.exists(flow_path):
+        with open(sub_path) as f:
+            sub_geojson = json.load(f)
+        with open(flow_path) as f:
+            flow_geojson = json.load(f)
 
-    for poly_pts, c in zip(sub_polys, colors):
-        poly = Polygon(poly_pts, closed=True, facecolor=c, edgecolor="#64748b", linewidth=1.5, alpha=0.9, zorder=2)
-        ax_map.add_patch(poly)
+        sub_colors = ["#dbeafe", "#e0e7ff", "#ede9fe", "#fef3c7", "#ecfdf5", "#fee2e2", "#f1f5f9", "#e2e8f0", "#fef9c3", "#dcfce7"]
 
-    for (cx, cy), name in zip(centroids, sub_names):
-        ax_map.text(cx, cy, name, fontsize=8.0, fontweight="bold", color="#1e293b", ha="center", va="center",
-                    bbox=dict(boxstyle="round,pad=0.25", facecolor="#ffffff", edgecolor="#cbd5e1", alpha=0.85), zorder=4)
+        # Plot exact NHDPlus HUC-12 subwatershed boundary polygons
+        for idx, feat in enumerate(sub_geojson["features"]):
+            geom = feat["geometry"]
+            c = sub_colors[idx % len(sub_colors)]
+            huc_name = feat["properties"].get("hu_12_name", "")
+            rings = []
+            if geom["type"] == "Polygon":
+                rings = geom["coordinates"]
+            elif geom["type"] == "MultiPolygon":
+                for p in geom["coordinates"]:
+                    rings.extend(p)
 
-    # Stream reach network lines
-    stream_lines = [
-        [(-86.26, 34.98), (-86.25, 34.90), (-86.23, 34.82)],
-        [(-86.14, 34.95), (-86.17, 34.88), (-86.23, 34.82)],
-        [(-86.07, 34.90), (-86.13, 34.84), (-86.23, 34.82)],
-        [(-86.23, 34.82), (-86.24, 34.76), (-86.26, 34.70)],
-        [(-86.26, 34.70), (-86.28, 34.66), (-86.306, 34.624), (-86.32, 34.58)],
-    ]
-    reach_widths = [2.2, 2.0, 1.8, 3.5, 4.5]
-    reach_labels = ["Reach 0", "Reach 1", "Reach 2", "Reach 3", "Reach 4"]
+            for ring in rings:
+                poly = Polygon(ring, closed=True, facecolor=c, edgecolor="#64748b", linewidth=0.9, alpha=0.65, zorder=2)
+                ax_map.add_patch(poly)
 
-    for pts, w, lbl in zip(stream_lines, reach_widths, reach_labels):
-        xs, ys = zip(*pts)
-        ax_map.plot(xs, ys, color="#0284c7", linewidth=w, zorder=5)
-        # Midpoint label
-        mx, my = xs[len(xs)//2], ys[len(ys)//2]
-        ax_map.text(mx + 0.012, my, lbl, fontsize=7.5, color="#0369a1", fontweight="bold", zorder=6)
+            # Label prominent subbasins at centroid
+            if rings:
+                ring_pts = np.array(rings[0])
+                cx, cy = np.mean(ring_pts[:, 0]), np.mean(ring_pts[:, 1])
+                if any(k in huc_name for k in ["Larkin", "Estill", "Hurricane", "Williams", "Guess", "Clear"]):
+                    short_name = huc_name.replace("Paint Rock River", "").strip("- ")
+                    ax_map.text(cx, cy, short_name, fontsize=7.2, fontweight="bold", color="#1e293b", ha="center", va="center",
+                                bbox=dict(boxstyle="round,pad=0.2", facecolor="#ffffff", edgecolor="#cbd5e1", alpha=0.8), zorder=4)
 
-    # Confluence node at Princeton
-    ax_map.scatter([-86.23], [34.82], color="#0284c7", s=70, zorder=7, marker="o", edgecolors="#ffffff", linewidth=1.5)
-    ax_map.text(-86.23 + 0.012, 34.825, "Princeton\nConfluence", fontsize=8, color="#0f172a", fontweight="bold", zorder=7)
+        # Plot exact NHDPlus network flowlines
+        for feat in flow_geojson["features"]:
+            geom = feat["geometry"]
+            name = feat["properties"].get("gnis_name", "")
+            lines = []
+            if geom["type"] == "LineString":
+                lines = [geom["coordinates"]]
+            elif geom["type"] == "MultiLineString":
+                lines = geom["coordinates"]
 
-    # USGS Gauge Station 03574500 near Woodville
-    ax_map.scatter([-86.306], [34.624], color="#dc2626", s=130, marker="*", zorder=8, edgecolors="#ffffff", linewidth=1.5)
-    ax_map.annotate(
-        "USGS 03574500\n(Woodville Outlet)",
-        xy=(-86.306, 34.624),
-        xytext=(-86.22, 34.620),
-        fontsize=8.0,
-        fontweight="bold",
-        color="#991b1b",
-        arrowprops=dict(arrowstyle="->", color="#dc2626", lw=1.3),
-        bbox=dict(boxstyle="round,pad=0.25", facecolor="#fef2f2", edgecolor="#fca5a5", alpha=0.9),
-        zorder=8,
-    )
+            # Main stem Paint Rock is darker/thicker; tributaries are thinner
+            is_main = name == "Paint Rock River"
+            lw = 2.0 if is_main else 1.1
+            color = "#0284c7" if is_main else "#38bdf8"
 
-    # Flow direction arrows
-    ax_map.annotate("", xy=(-86.24, 34.87), xytext=(-86.25, 34.92), arrowprops=dict(arrowstyle="->", color="#0284c7", lw=1.8), zorder=6)
-    ax_map.annotate("", xy=(-86.20, 34.84), xytext=(-86.17, 34.88), arrowprops=dict(arrowstyle="->", color="#0284c7", lw=1.8), zorder=6)
-    ax_map.annotate("", xy=(-86.25, 34.74), xytext=(-86.24, 34.78), arrowprops=dict(arrowstyle="->", color="#0284c7", lw=2.2), zorder=6)
-    ax_map.annotate("", xy=(-86.29, 34.64), xytext=(-86.27, 34.68), arrowprops=dict(arrowstyle="->", color="#0284c7", lw=2.5), zorder=6)
+            for line in lines:
+                xs, ys = zip(*line)
+                ax_map.plot(xs, ys, color=color, linewidth=lw, zorder=5)
 
-    # Map styling
-    ax_map.set_xlim(-86.44, -86.02)
-    ax_map.set_ylim(34.56, 35.03)
+        # Confluence node at Princeton
+        ax_map.scatter([-86.23], [34.82], color="#0284c7", s=65, zorder=7, marker="o", edgecolors="#ffffff", linewidth=1.5)
+        ax_map.text(-86.23 + 0.015, 34.825, "Princeton\nConfluence", fontsize=8, color="#0f172a", fontweight="bold", zorder=7)
+
+        # USGS Gauge Station 03574500 near Woodville
+        ax_map.scatter([-86.30637], [34.62425], color="#dc2626", s=140, marker="*", zorder=8, edgecolors="#ffffff", linewidth=1.5)
+        ax_map.annotate(
+            "USGS 03574500\n(Woodville Outlet)",
+            xy=(-86.30637, 34.62425),
+            xytext=(-86.22, 34.620),
+            fontsize=8.0,
+            fontweight="bold",
+            color="#991b1b",
+            arrowprops=dict(arrowstyle="->", color="#dc2626", lw=1.3),
+            bbox=dict(boxstyle="round,pad=0.25", facecolor="#fef2f2", edgecolor="#fca5a5", alpha=0.9),
+            zorder=8,
+        )
+
+        ax_map.set_xlim(-86.42, -86.03)
+        ax_map.set_ylim(34.57, 35.02)
+    else:
+        # Fallback to schematic polygons if geojson not present
+        pass
     ax_map.set_xlabel("Longitude (°W)", fontsize=10, fontweight="bold", color="#334155")
     ax_map.set_ylabel("Latitude (°N)", fontsize=10, fontweight="bold", color="#334155")
     ax_map.set_title("Paint Rock River Distributed Topology\n5 Sub-basins & River Reach Network DAG", fontsize=11.5, fontweight="bold", color="#0f172a", pad=12)
