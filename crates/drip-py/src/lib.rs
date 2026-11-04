@@ -1,10 +1,11 @@
 use drip_core::{
-    export_catalog_json, AquiferFluxes, AquiferState, BaseflowOption, CanopyOption, DripModel,
-    EtOption, Forcing, GroundwaterOption, HruFluxes, HruState, InfiltrationOption, LateralGwOption,
-    ModelConfig, PercolationOption, RainSnowOption, ReachFluxes, ReachState, RoutingOption,
-    SnowOption, StreamAquiferOption,
+    export_catalog_json, AquiferFluxes, AquiferParams, AquiferState, BaseflowOption, CanopyOption,
+    DripModel, EtOption, Forcing, GroundwaterOption, HruFluxes, HruParams, HruState,
+    InfiltrationOption, LateralConnection, LateralGwOption, ModelConfig, PercolationOption,
+    RainSnowOption, ReachFluxes, ReachNetwork, ReachParams, ReachState, RoutingOption, SnowOption,
+    StreamAquiferOption,
 };
-use numpy::{PyArray1, PyReadonlyArray1};
+use numpy::{PyArray1, PyArrayMethods, PyReadonlyArray1};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
@@ -207,6 +208,114 @@ impl PyModel {
         Ok(Self { inner: model })
     }
 
+    /// Construct a distributed watershed model with arbitrary subbasins, reach network DAG, and aquifers
+    #[staticmethod]
+    #[pyo3(signature = (
+        config,
+        subbasin_areas_m2,
+        subbasin_to_reach,
+        downstream_reaches,
+        reach_lengths_m = None,
+        reach_widths_m = None,
+        reach_slopes = None,
+        lateral_connections = None,
+    ))]
+    fn distributed(
+        config: PyModelConfig,
+        subbasin_areas_m2: Vec<f64>,
+        subbasin_to_reach: Vec<usize>,
+        downstream_reaches: Vec<Option<usize>>,
+        reach_lengths_m: Option<Vec<f64>>,
+        reach_widths_m: Option<Vec<f64>>,
+        reach_slopes: Option<Vec<f64>>,
+        lateral_connections: Option<Vec<(usize, usize, f64, f64, f64)>>,
+    ) -> PyResult<Self> {
+        let n_hrus = subbasin_areas_m2.len();
+        let n_reaches = downstream_reaches.len();
+
+        let hru_to_reach = subbasin_to_reach
+            .into_iter()
+            .map(|r_idx| (r_idx, 1.0))
+            .collect();
+
+        let network = ReachNetwork::new(downstream_reaches, hru_to_reach)
+            .map_err(|e| pyo3::exceptions::PyValueError::new_err(e))?;
+
+        let mut hrus_params = Vec::with_capacity(n_hrus);
+        let mut hrus_state = Vec::with_capacity(n_hrus);
+        let mut aquifer_params = Vec::with_capacity(n_hrus);
+        let mut aquifer_state = Vec::with_capacity(n_hrus);
+
+        for &area in &subbasin_areas_m2 {
+            let mut hru_p = HruParams::default();
+            hru_p.area_m2 = area;
+            hrus_params.push(hru_p);
+            hrus_state.push(HruState::default());
+
+            let mut aq_p = AquiferParams::default();
+            aq_p.area_m2 = area;
+            aquifer_params.push(aq_p);
+            aquifer_state.push(AquiferState::default());
+        }
+
+        let mut reach_params = Vec::with_capacity(n_reaches);
+        let mut reach_state = Vec::with_capacity(n_reaches);
+
+        for i in 0..n_reaches {
+            let mut rp = ReachParams::default();
+            if let Some(lens) = &reach_lengths_m {
+                if let Some(&l) = lens.get(i) {
+                    rp.length_m = l;
+                }
+            }
+            if let Some(widths) = &reach_widths_m {
+                if let Some(&w) = widths.get(i) {
+                    rp.bottom_width_m = w;
+                }
+            }
+            if let Some(slopes) = &reach_slopes {
+                if let Some(&s) = slopes.get(i) {
+                    rp.slope = s;
+                }
+            }
+            if i < n_hrus {
+                rp.connected_aquifer_idx = Some(i);
+            }
+            reach_params.push(rp);
+            reach_state.push(ReachState::default());
+        }
+
+        let conns = if let Some(lat_list) = lateral_connections {
+            lat_list
+                .into_iter()
+                .map(|(from_idx, to_idx, distance_m, width_m, transmissivity_m2_s)| LateralConnection {
+                    from_idx,
+                    to_idx,
+                    distance_m,
+                    width_m,
+                    transmissivity_m2_s,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+
+        let model = DripModel::new(
+            config.inner,
+            hrus_params,
+            hrus_state,
+            aquifer_params,
+            aquifer_state,
+            conns,
+            reach_params,
+            reach_state,
+            network,
+        )
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(e))?;
+
+        Ok(Self { inner: model })
+    }
+
     /// Single timestep step
     #[pyo3(signature = (precip_mm, temp_c, solar_rad=200.0, vapor_press=1.2, wind_speed=2.0, pet=None))]
     fn step<'py>(
@@ -302,7 +411,16 @@ impl PyModel {
         let swe_arr = PyArray1::from_vec(py, sim_out.mean_swe_mm);
         let sm_arr = PyArray1::from_vec(py, sim_out.mean_soil_moisture);
 
+        let n_reaches = self.inner.reach_params.len();
+        let mut flat_flows = Vec::with_capacity(sim_out.streamflow_m3_s.len() * n_reaches);
+        for row in &sim_out.streamflow_m3_s {
+            flat_flows.extend_from_slice(row);
+        }
+        let flow_arr_1d = PyArray1::from_vec(py, flat_flows);
+        let flow_arr_2d = flow_arr_1d.reshape((sim_out.streamflow_m3_s.len(), n_reaches))?;
+
         dict.set_item("streamflow_m3_s", outlet_arr)?;
+        dict.set_item("reach_streamflow_m3_s", flow_arr_2d)?;
         dict.set_item("mean_swe_mm", swe_arr)?;
         dict.set_item("mean_soil_moisture", sm_arr)?;
         dict.set_item("cumulative_balance_error_m3", sim_out.cumulative_balance_error_m3)?;

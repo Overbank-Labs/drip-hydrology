@@ -102,3 +102,32 @@ def test_calibration_loop():
     assert eval_res["metrics"]["kge"] > 0.85
     assert "canopy_max_storage_mm" in best_params
 
+
+def test_distributed_model_routing():
+    config = drip.ModelConfig(routing="muskingum_cunge")
+
+    subbasins = [
+        {"name": "Trib 1", "area_km2": 50.0, "reach_idx": 0},
+        {"name": "Trib 2", "area_km2": 40.0, "reach_idx": 1},
+        {"name": "Outlet Basin", "area_km2": 60.0, "reach_idx": 2},
+    ]
+    reaches = [
+        {"reach_idx": 0, "downstream": 2, "length_km": 10.0, "width_m": 12.0, "slope": 0.002},
+        {"reach_idx": 1, "downstream": 2, "length_km": 8.0, "width_m": 10.0, "slope": 0.0025},
+        {"reach_idx": 2, "downstream": None, "length_km": 15.0, "width_m": 25.0, "slope": 0.001},
+    ]
+
+    model = drip.create_distributed_model(config, subbasins, reaches)
+
+    p = np.array([0.0, 20.0, 40.0, 5.0, 0.0, 0.0])
+    t = np.array([10.0, 12.0, 11.0, 14.0, 15.0, 16.0])
+
+    res = model.run(p, t)
+    assert "streamflow_m3_s" in res
+    assert "reach_streamflow_m3_s" in res
+    assert res["reach_streamflow_m3_s"].shape == (6, 3)
+    # Outlet flow at reach 2 must equal streamflow_m3_s
+    assert np.allclose(res["streamflow_m3_s"], res["reach_streamflow_m3_s"][:, 2])
+    assert res["cumulative_balance_error_m3"] < 1e-4
+
+
