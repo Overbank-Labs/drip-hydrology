@@ -169,10 +169,8 @@ impl DripModel {
         }
 
         // Aquifer storage
-        for (_aq_p, aq_s) in self.aquifer_params.iter().zip(&self.aquifer_state) {
-            // Assume 1 km² per aquifer cell if not specified
-            let aq_area_m2 = 1_000_000.0;
-            total_m3 += (aq_s.storage_mm + aq_s.deep_storage_mm) * 1e-3 * aq_area_m2;
+        for (aq_p, aq_s) in self.aquifer_params.iter().zip(&self.aquifer_state) {
+            total_m3 += (aq_s.storage_mm + aq_s.deep_storage_mm) * 1e-3 * aq_p.area_m2;
         }
 
         // Reach channel storage
@@ -282,8 +280,8 @@ impl DripModel {
             );
             self.aquifer_fluxes[i] = fluxes.clone();
 
-            // Convert aquifer baseflow mm/timestep on 1 km² to m³/s
-            let q_baseflow_m3 = (fluxes.baseflow_mm + fluxes.karst_conduit_flow_mm) * 1e-3 * 1_000_000.0;
+            // Convert aquifer baseflow mm/timestep to m³/s
+            let q_baseflow_m3 = (fluxes.baseflow_mm + fluxes.karst_conduit_flow_mm) * 1e-3 * aq_p.area_m2;
             aquifer_baseflow_m3_s[i] = q_baseflow_m3 / dt;
         }
 

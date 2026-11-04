@@ -350,6 +350,30 @@ impl PyModel {
                 for hru in &mut self.inner.hrus_params {
                     hru.area_m2 = val;
                 }
+                for aq in &mut self.inner.aquifer_params {
+                    aq.area_m2 = val;
+                }
+            }
+            "initial_gw_storage_mm" => {
+                for aq in &mut self.inner.aquifer_state {
+                    aq.storage_mm = val;
+                    aq.deep_storage_mm = val * 0.5;
+                }
+            }
+            "reach_length_m" => {
+                for r in &mut self.inner.reach_params {
+                    r.length_m = val;
+                }
+            }
+            "reach_width_m" => {
+                for r in &mut self.inner.reach_params {
+                    r.bottom_width_m = val;
+                }
+            }
+            "reach_slope" => {
+                for r in &mut self.inner.reach_params {
+                    r.slope = val;
+                }
             }
             "canopy_max_storage_mm" => {
                 for hru in &mut self.inner.hrus_params {

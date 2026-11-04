@@ -156,8 +156,7 @@ pub fn step_lateral_darcy(
     // Apply net volume changes to storage and update head
     for i in 0..n {
         let sy = aquifer_params[i].specific_yield.clamp(0.01, 0.5);
-        // Assuming unit cell area ~ 1 km² (1e6 m²)
-        let delta_mm = volume_deltas_m3[i] / 1000.0; // (m³ / 1e6 m²) * 1000 mm/m = m³ / 1000
+        let delta_mm = (volume_deltas_m3[i] / aquifer_params[i].area_m2.max(1.0)) * 1000.0;
         aquifer_states[i].storage_mm = (aquifer_states[i].storage_mm + delta_mm).max(0.0);
         aquifer_states[i].head_m = aquifer_params[i].bedrock_elevation_m
             + (aquifer_states[i].storage_mm * 1e-3) / sy;
@@ -169,7 +168,7 @@ pub fn step_lateral_darcy(
 /// Returns net exchange discharge in m³/s (positive = gaining reach, water entered stream; negative = losing reach).
 pub fn step_stream_aquifer_exchange(
     aquifer_state: &mut AquiferState,
-    _aquifer_params: &AquiferParams,
+    aquifer_params: &AquiferParams,
     reach_state: &mut ReachState,
     reach_params: &ReachParams,
     option: StreamAquiferOption,
@@ -186,12 +185,13 @@ pub fn step_stream_aquifer_exchange(
             // Exchange discharge Q = C * (h_gw - h_riv)
             let q_exchange_m3_s = cond * head_diff;
             let pot_vol_m3 = q_exchange_m3_s * dt_seconds;
+            let aq_area = aquifer_params.area_m2.max(1.0);
 
             if pot_vol_m3 > 0.0 {
                 // Aquifer discharges into stream (gaining)
-                let avail_gw_m3 = aquifer_state.storage_mm * 1e-3 * 1_000_000.0;
+                let avail_gw_m3 = aquifer_state.storage_mm * 1e-3 * aq_area;
                 let actual_vol_m3 = pot_vol_m3.min(avail_gw_m3);
-                aquifer_state.storage_mm -= actual_vol_m3 / 1000.0;
+                aquifer_state.storage_mm -= (actual_vol_m3 / aq_area) * 1000.0;
                 reach_state.storage_m3 += actual_vol_m3;
                 actual_vol_m3 / dt_seconds
             } else {
@@ -199,7 +199,7 @@ pub fn step_stream_aquifer_exchange(
                 let avail_stream_m3 = reach_state.storage_m3;
                 let actual_vol_m3 = (-pot_vol_m3).min(avail_stream_m3);
                 reach_state.storage_m3 -= actual_vol_m3;
-                aquifer_state.storage_mm += actual_vol_m3 / 1000.0;
+                aquifer_state.storage_mm += (actual_vol_m3 / aq_area) * 1000.0;
                 -actual_vol_m3 / dt_seconds
             }
         }

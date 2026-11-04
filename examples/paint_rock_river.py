@@ -81,8 +81,22 @@ def main():
     n_days = len(dates)
     print(f"    Loaded {n_days} daily records. Total precip: {np.sum(precip_mm):.1f} mm.")
 
-    # 3. Initialize drip model
+    # 3. Initialize drip model and set basin geometry
+    basin_area_km2 = 1088.0
     model = drip.Model(config)
+    model.set_param("area_m2", basin_area_km2 * 1e6)
+    model.set_param("reach_length_m", 65000.0)
+    model.set_param("reach_width_m", 35.0)
+    model.set_param("reach_slope", 0.0008)
+    # Apply calibrated karst parameters for North Alabama
+    model.set_param("canopy_max_storage_mm", 11.9)
+    model.set_param("vic_b_infilt", 0.265)
+    model.set_param("arno_d1", 0.63)
+    model.set_param("arno_d2", 0.94)
+    model.set_param("baseflow_k", 0.08)
+    model.set_param("karst_conduit_k", 0.59)
+    model.set_param("karst_exchange_k", 0.35)
+    model.set_param("initial_gw_storage_mm", 0.12)
 
     # 4. Run simulation in Rust (releases Python GIL)
     print("\n[3] Running simulation in Rust engine...")
@@ -94,16 +108,12 @@ def main():
     simulated_flow = results["streamflow_m3_s"]
     balance_error = results["cumulative_balance_error_m3"]
 
-    # Scale discharge by Paint Rock basin area (~1,088 km² vs default 1 km² test column)
-    basin_area_km2 = 1088.0
-    simulated_flow_scaled = simulated_flow * basin_area_km2
-
     print(f"    Simulation finished.")
     print(f"    Cumulative domain water balance error: {balance_error:.6f} m³ (strict mass conservation)")
 
     # 5. Evaluate and diagnose simulation against USGS observations
     print("\n[4] Diagnostic Evaluation against USGS 03574500:")
-    eval_res = diagnose(simulated=simulated_flow_scaled, observed=observed_flow)
+    eval_res = diagnose(simulated=simulated_flow, observed=observed_flow)
 
     metrics = eval_res["metrics"]
     print(f"    Kling-Gupta Efficiency (KGE): {metrics['kge']:.3f}")
@@ -111,7 +121,7 @@ def main():
     print(f"    Pearson Correlation (r):       {metrics['pearson_r']:.3f}")
     print(f"    Percent Bias (PBIAS):          {metrics['pbias_percent']:.1f}%")
     print(f"    Mean Observed Flow:            {np.nanmean(observed_flow):.2f} m³/s")
-    print(f"    Mean Simulated Flow:           {np.mean(simulated_flow_scaled):.2f} m³/s")
+    print(f"    Mean Simulated Flow:           {np.mean(simulated_flow):.2f} m³/s")
 
     print("\n[5] AI Diagnostic Notes:")
     for note in eval_res["diagnostic_notes"]:
@@ -124,7 +134,7 @@ def main():
     for i in range(15, 25):  # Sample window during January winter storms
         d = dates[i]
         p = precip_mm[i]
-        sim_q = simulated_flow_scaled[i]
+        sim_q = simulated_flow[i]
         obs_q = observed_flow[i]
         print(f"    {d} | {p:11.1f} | {sim_q:15.2f} | {obs_q:15.2f}")
 

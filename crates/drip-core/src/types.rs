@@ -199,6 +199,8 @@ pub struct HruFluxes {
 /// Parameters for an unconfined or multi-zone aquifer unit.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AquiferParams {
+    /// Plan area of aquifer cell in m².
+    pub area_m2: f64,
     /// Specific yield (effective drainable porosity) [0, 0.5].
     pub specific_yield: f64,
     /// Horizontal hydraulic conductivity in m/s.
@@ -220,6 +222,7 @@ pub struct AquiferParams {
 impl Default for AquiferParams {
     fn default() -> Self {
         Self {
+            area_m2: 1_000_000.0,
             specific_yield: 0.15,
             hydraulic_conductivity_m_s: 1.0e-4,
             bedrock_elevation_m: 480.0,
