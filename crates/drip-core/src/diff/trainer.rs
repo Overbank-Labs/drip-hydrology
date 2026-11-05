@@ -135,6 +135,7 @@ impl DiffTrainer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::ModelConfig;
     use crate::network::ReachNetwork;
 
     #[test]
@@ -147,7 +148,7 @@ mod tests {
         let areas = [500_000.0f32, 500_000.0f32];
         let lengths = [5000.0f32, 5000.0f32];
         let slopes = [0.001f32, 0.001f32];
-        let model = DiffDripModel::new(net, &areas, &lengths, &slopes, 86400.0, &dev)?;
+        let model = DiffDripModel::new(ModelConfig::default(), net, &areas, &lengths, &slopes, 86400.0, &dev)?;
 
         let bounds_min = [2.0f32, 0.05f32, 0.1f32, 0.3f32, 0.01f32, 0.10f32, 0.05f32, 0.0005f32];
         let bounds_max = [15.0f32, 0.70f32, 2.0f32, 0.98f32, 0.15f32, 0.95f32, 0.50f32, 0.015f32];

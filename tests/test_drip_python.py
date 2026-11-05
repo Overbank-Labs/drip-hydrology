@@ -175,4 +175,29 @@ def test_neural_trainer():
     assert history[-1] < history[0]
 
 
+def test_neural_trainer_modular_physics():
+    config = drip.ModelConfig(
+        canopy="rutter",
+        infiltration="green_ampt",
+        baseflow="topmodel",
+        groundwater="unconfined_water_table",
+        routing="kinematic_wave",
+    )
+    trainer = drip.NeuralTrainer(
+        subbasin_areas_m2=[500000.0, 500000.0],
+        subbasin_to_reach=[0, 1],
+        downstream_reaches=[1, None],
+        in_features=3,
+        bounds_min=[2.0, 0.05, 0.2, 0.3, 0.01, 0.10, 0.05, 0.0005],
+        bounds_max=[15.0, 0.70, 2.0, 0.98, 0.15, 0.95, 0.50, 0.015],
+        config=config,
+    )
+    attrs = np.array([[1.0, 0.5, 300.0], [2.0, 0.3, 200.0]], dtype=np.float32)
+    p = np.full((10, 2), 15.0, dtype=np.float32)
+    t = np.full((10, 2), 14.0, dtype=np.float32)
+    sim = trainer.simulate(attrs, p, t)
+    assert sim.shape == (10, 2)
+    assert np.all(sim >= 0.0)
+
+
 

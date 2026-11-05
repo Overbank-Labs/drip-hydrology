@@ -723,6 +723,7 @@ impl PyNeuralTrainer {
         reach_lengths_m = None,
         reach_slopes = None,
         dt_seconds = 86400.0,
+        config = None,
     ))]
     fn new(
         subbasin_areas_m2: Vec<f32>,
@@ -734,6 +735,7 @@ impl PyNeuralTrainer {
         reach_lengths_m: Option<Vec<f32>>,
         reach_slopes: Option<Vec<f32>>,
         dt_seconds: f64,
+        config: Option<PyModelConfig>,
     ) -> PyResult<Self> {
         let n_reach = downstream_reaches.len();
         let hru_to_reach = subbasin_to_reach.into_iter().map(|r| (r, 1.0)).collect();
@@ -744,7 +746,8 @@ impl PyNeuralTrainer {
         let slopes = reach_slopes.unwrap_or_else(|| vec![0.001f32; n_reach]);
 
         let dev = Device::Cpu;
-        let model = DiffDripModel::new(network, &subbasin_areas_m2, &lengths, &slopes, dt_seconds, &dev)
+        let model_config = config.map(|c| c.inner).unwrap_or_default();
+        let model = DiffDripModel::new(model_config, network, &subbasin_areas_m2, &lengths, &slopes, dt_seconds, &dev)
             .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Candle model init error: {e}")))?;
 
         let trainer = DiffTrainer::new(model, in_features, &bounds_min, &bounds_max, &dev)
