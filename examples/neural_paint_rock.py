@@ -106,8 +106,19 @@ def main():
     obs_estill = np.array([estill_obs_dict.get(d, 0.0) for d in date_strings], dtype=np.float32)
     obs_woodville = np.array([woodville_obs_dict.get(d, 0.0) for d in date_strings], dtype=np.float32)
 
-    # 3. Instantiate Rust Neural Trainer
+    # 3. Instantiate Rust Neural Trainer with Full Differentiable Physics Config
     print("\n[2] Initializing Differentiable Neural-Physics Engine in Rust (candle)...")
+    config = drip.ModelConfig(
+        canopy="bucket",
+        snow="temp_index",
+        et="penman_monteith",
+        infiltration="vic_variable_infiltration",
+        percolation="brooks_corey",
+        baseflow="arno",
+        groundwater="karst_dual_porosity",
+        routing="muskingum_cunge",
+        dt_seconds=86400.0,
+    )
     trainer = drip.NeuralTrainer(
         subbasin_areas_m2=areas_m2,
         subbasin_to_reach=sub_to_reach,
@@ -118,6 +129,7 @@ def main():
         reach_lengths_m=lengths_m,
         reach_slopes=slopes,
         dt_seconds=86400.0,
+        config=config,
     )
 
     # Evaluate untrained initial neural state
@@ -232,7 +244,7 @@ def main():
 
     fig.suptitle("Paint Rock River: Pure Rust Differentiable Neural Parameter Estimation", fontsize=13, fontweight="bold", color="#0f172a", y=0.98)
 
-    plt.tight_layout()
+    fig.subplots_adjust(top=0.93, bottom=0.08, left=0.07, right=0.97, hspace=0.35, wspace=0.22)
     out_path = "examples/paint_rock_neural_results.png"
     plt.savefig(out_path, dpi=200, bbox_inches="tight")
     print(f"\nNeural-physics plot saved to: {out_path}")
