@@ -131,3 +131,48 @@ def test_distributed_model_routing():
     assert res["cumulative_balance_error_m3"] < 1e-4
 
 
+def test_neural_trainer():
+    # 2 subbasins, 2 reaches
+    areas = [500000.0, 500000.0]
+    sub_to_reach = [0, 1]
+    downstreams = [1, None]
+    in_features = 3
+    bounds_min = [2.0, 0.05, 0.2, 0.3, 0.01, 0.10, 0.05, 0.0005]
+    bounds_max = [15.0, 0.70, 2.0, 0.98, 0.15, 0.95, 0.50, 0.015]
+
+    trainer = drip.NeuralTrainer(
+        subbasin_areas_m2=areas,
+        subbasin_to_reach=sub_to_reach,
+        downstream_reaches=downstreams,
+        in_features=in_features,
+        bounds_min=bounds_min,
+        bounds_max=bounds_max,
+    )
+
+    # 2 subbasins with 3 features each
+    attrs = np.array([[1.0, 0.5, 300.0], [2.0, 0.3, 200.0]], dtype=np.float32)
+    # 10 timesteps, 2 subbasins
+    p = np.full((10, 2), 15.0, dtype=np.float32)
+    t = np.full((10, 2), 14.0, dtype=np.float32)
+    obs = np.array([5.0, 12.0, 18.0, 14.0, 8.0, 6.0, 5.0, 4.5, 4.0, 3.8], dtype=np.float32)
+
+    params_init = trainer.predict_parameters(attrs)
+    assert params_init.shape == (2, 8)
+    assert np.all(params_init >= np.array(bounds_min))
+    assert np.all(params_init <= np.array(bounds_max))
+
+    history = trainer.train(
+        attributes=attrs,
+        precip_mm=p,
+        temp_c=t,
+        gauge_indices=[1],
+        gauge_observations=[obs],
+        gauge_weights=[1.0],
+        epochs=10,
+        lr=0.05,
+    )
+    assert len(history) == 10
+    assert history[-1] < history[0]
+
+
+

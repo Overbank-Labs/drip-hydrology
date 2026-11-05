@@ -1,11 +1,11 @@
 """drip: Fast, modular, physically-based hydrology playground in Rust with Python bindings."""
 
-from ._drip import Model, ModelConfig, schema
+from ._drip import Model, ModelConfig, NeuralTrainer, schema
 from .ai import calibrate
 from . import ai
 
 __version__ = "0.1.0"
-__all__ = ["Model", "ModelConfig", "schema", "calibrate", "create_distributed_model", "ai"]
+__all__ = ["Model", "ModelConfig", "NeuralTrainer", "schema", "calibrate", "create_distributed_model", "ai"]
 
 
 def create_distributed_model(

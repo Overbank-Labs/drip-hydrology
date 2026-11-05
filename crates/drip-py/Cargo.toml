@@ -8,6 +8,7 @@ name = "_drip"
 crate-type = ["cdylib"]
 
 [dependencies]
+candle-core = "0.11"
 drip-core = { path = "../drip-core" }
 pyo3 = { version = "0.23", features = ["extension-module"] }
 numpy = "0.23"

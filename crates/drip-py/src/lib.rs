@@ -1,3 +1,5 @@
+use candle_core::{Device, Tensor};
+use drip_core::diff::{DiffDripModel, DiffTrainer};
 use drip_core::{
     export_catalog_json, AquiferFluxes, AquiferParams, AquiferState, BaseflowOption, CanopyOption,
     DripModel, EtOption, Forcing, GroundwaterOption, HruFluxes, HruParams, HruState,
@@ -5,7 +7,9 @@ use drip_core::{
     RainSnowOption, ReachFluxes, ReachNetwork, ReachParams, ReachState, RoutingOption, SnowOption,
     StreamAquiferOption,
 };
-use numpy::{PyArray1, PyArrayMethods, PyReadonlyArray1};
+use numpy::{
+    PyArray1, PyArray2, PyArrayMethods, PyReadonlyArray1, PyReadonlyArray2, PyUntypedArrayMethods,
+};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
@@ -701,6 +705,167 @@ impl PyModel {
     }
 }
 
+#[pyclass(name = "NeuralTrainer")]
+pub struct PyNeuralTrainer {
+    inner: DiffTrainer,
+}
+
+#[pymethods]
+impl PyNeuralTrainer {
+    #[new]
+    #[pyo3(signature = (
+        subbasin_areas_m2,
+        subbasin_to_reach,
+        downstream_reaches,
+        in_features,
+        bounds_min,
+        bounds_max,
+        reach_lengths_m = None,
+        reach_slopes = None,
+        dt_seconds = 86400.0,
+    ))]
+    fn new(
+        subbasin_areas_m2: Vec<f32>,
+        subbasin_to_reach: Vec<usize>,
+        downstream_reaches: Vec<Option<usize>>,
+        in_features: usize,
+        bounds_min: Vec<f32>,
+        bounds_max: Vec<f32>,
+        reach_lengths_m: Option<Vec<f32>>,
+        reach_slopes: Option<Vec<f32>>,
+        dt_seconds: f64,
+    ) -> PyResult<Self> {
+        let n_reach = downstream_reaches.len();
+        let hru_to_reach = subbasin_to_reach.into_iter().map(|r| (r, 1.0)).collect();
+        let network = ReachNetwork::new(downstream_reaches, hru_to_reach)
+            .map_err(|e| pyo3::exceptions::PyValueError::new_err(e))?;
+
+        let lengths = reach_lengths_m.unwrap_or_else(|| vec![5000.0f32; n_reach]);
+        let slopes = reach_slopes.unwrap_or_else(|| vec![0.001f32; n_reach]);
+
+        let dev = Device::Cpu;
+        let model = DiffDripModel::new(network, &subbasin_areas_m2, &lengths, &slopes, dt_seconds, &dev)
+            .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Candle model init error: {e}")))?;
+
+        let trainer = DiffTrainer::new(model, in_features, &bounds_min, &bounds_max, &dev)
+            .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Trainer init error: {e}")))?;
+
+        Ok(Self { inner: trainer })
+    }
+
+    /// Train neural parameter network using AdamW in pure Rust, releasing the GIL.
+    #[pyo3(signature = (attributes, precip_mm, temp_c, gauge_indices, gauge_observations, gauge_weights, epochs=100, lr=0.03))]
+    fn train<'py>(
+        &mut self,
+        py: Python<'py>,
+        attributes: PyReadonlyArray2<'py, f32>,
+        precip_mm: PyReadonlyArray2<'py, f32>,
+        temp_c: PyReadonlyArray2<'py, f32>,
+        gauge_indices: Vec<usize>,
+        gauge_observations: Vec<PyReadonlyArray1<'py, f32>>,
+        gauge_weights: Vec<f32>,
+        epochs: usize,
+        lr: f64,
+    ) -> PyResult<Vec<f32>> {
+        let dev = self.inner.device.clone();
+
+        let attr_shape = attributes.shape();
+        let attr_t = Tensor::from_slice(attributes.as_slice()?, (attr_shape[0], attr_shape[1]), &dev)
+            .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("Tensor error: {e}")))?;
+
+        let p_shape = precip_mm.shape();
+        let p_t = Tensor::from_slice(precip_mm.as_slice()?, (p_shape[0], p_shape[1]), &dev)
+            .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("Tensor error: {e}")))?;
+
+        let t_shape = temp_c.shape();
+        let t_t = Tensor::from_slice(temp_c.as_slice()?, (t_shape[0], t_shape[1]), &dev)
+            .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("Tensor error: {e}")))?;
+
+        let mut obs_tensors = Vec::with_capacity(gauge_observations.len());
+        for obs_arr in &gauge_observations {
+            let obs_slice = obs_arr.as_slice()?;
+            let t = Tensor::from_slice(obs_slice, obs_slice.len(), &dev)
+                .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("Tensor error: {e}")))?;
+            obs_tensors.push(t);
+        }
+
+        let history = py.allow_threads(|| {
+            self.inner.train_multi_gauge(
+                &attr_t,
+                &p_t,
+                &t_t,
+                &gauge_indices,
+                &obs_tensors,
+                &gauge_weights,
+                epochs,
+                lr,
+            )
+        }).map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Training error: {e}")))?;
+
+        Ok(history)
+    }
+
+    /// Predict bounded physical parameters from subbasin static attributes
+    fn predict_parameters<'py>(
+        &self,
+        py: Python<'py>,
+        attributes: PyReadonlyArray2<'py, f32>,
+    ) -> PyResult<Bound<'py, PyArray2<f32>>> {
+        let dev = &self.inner.device;
+        let attr_shape = attributes.shape();
+        let attr_t = Tensor::from_slice(attributes.as_slice()?, (attr_shape[0], attr_shape[1]), dev)
+            .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("Tensor error: {e}")))?;
+
+        let params_t = self.inner.predict_parameters(&attr_t)
+            .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Inference error: {e}")))?;
+
+        let shape = params_t.shape().dims();
+        let flat_vec = params_t.flatten_all()
+            .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Flatten error: {e}")))?
+            .to_vec1::<f32>()
+            .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Conversion error: {e}")))?;
+
+        let py_arr1 = PyArray1::from_vec(py, flat_vec);
+        py_arr1.reshape((shape[0], shape[1]))
+    }
+
+    /// Forward simulate reach discharge with current neural network parameters
+    fn simulate<'py>(
+        &self,
+        py: Python<'py>,
+        attributes: PyReadonlyArray2<'py, f32>,
+        precip_mm: PyReadonlyArray2<'py, f32>,
+        temp_c: PyReadonlyArray2<'py, f32>,
+    ) -> PyResult<Bound<'py, PyArray2<f32>>> {
+        let dev = &self.inner.device;
+        let attr_shape = attributes.shape();
+        let attr_t = Tensor::from_slice(attributes.as_slice()?, (attr_shape[0], attr_shape[1]), dev)
+            .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("Tensor error: {e}")))?;
+
+        let p_shape = precip_mm.shape();
+        let p_t = Tensor::from_slice(precip_mm.as_slice()?, (p_shape[0], p_shape[1]), dev)
+            .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("Tensor error: {e}")))?;
+
+        let t_shape = temp_c.shape();
+        let t_t = Tensor::from_slice(temp_c.as_slice()?, (t_shape[0], t_shape[1]), dev)
+            .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("Tensor error: {e}")))?;
+
+        let flows = py.allow_threads(|| {
+            let params_t = self.inner.predict_parameters(&attr_t)?;
+            self.inner.model.forward(&p_t, &t_t, &params_t)
+        }).map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Simulation error: {e}")))?;
+
+        let shape = flows.shape().dims();
+        let flat_vec = flows.flatten_all()
+            .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Flatten error: {e}")))?
+            .to_vec1::<f32>()
+            .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Conversion error: {e}")))?;
+
+        let py_arr1 = PyArray1::from_vec(py, flat_vec);
+        py_arr1.reshape((shape[0], shape[1]))
+    }
+}
+
 /// Return JSON model schema
 #[pyfunction(name = "schema")]
 fn get_schema() -> String {
@@ -711,6 +876,7 @@ fn get_schema() -> String {
 fn _drip(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyModelConfig>()?;
     m.add_class::<PyModel>()?;
+    m.add_class::<PyNeuralTrainer>()?;
     m.add_function(wrap_pyfunction!(get_schema, m)?)?;
     Ok(())
 }
