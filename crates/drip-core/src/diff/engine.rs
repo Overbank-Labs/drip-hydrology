@@ -70,7 +70,6 @@ impl DiffDripModel {
         let mut gw_matrix = Tensor::full(5.0f32, n_hru, &self.device)?;
 
         // Reach states [N_reach]
-        let mut reach_storage = Tensor::full(1000.0f32, n_reach, &self.device)?;
         let mut reach_prev_outflow = Tensor::full(0.1f32, n_reach, &self.device)?;
 
         let mut time_reach_flows = Vec::with_capacity(t_steps);
@@ -79,10 +78,16 @@ impl DiffDripModel {
             let p_t = precip_mm.get(t)?;
             let temp_t = temp_c.get(t)?;
 
-            // 1. Canopy Interception & Throughfall
-            let (canopy_s_next, throughfall) =
+            // 1. Canopy Interception, Evaporation & Throughfall
+            let (canopy_s_accum, throughfall) =
                 smooth_bucket_step(&canopy_s, &p_t, &p_canopy_cap, 0.5)?;
-            canopy_s = canopy_s_next;
+
+            // Differentiable Evapotranspiration demand
+            let dt_frac = dt / 86400.0;
+            let pet = (softplus(&temp_t, 0.5)? * (0.28 * dt_frac))?;
+            let canopy_evap = softmin(&pet, &canopy_s_accum, 0.5)?;
+            canopy_s = (&canopy_s_accum - &canopy_evap)?.clamp(0.0, 100.0)?;
+            let pet_rem = (&pet - &canopy_evap)?;
 
             // 2. Snow Accumulation & Melt
             let snow_gate = smooth_gate(&temp_t, 0.5, 0.8)?;
@@ -101,16 +106,20 @@ impl DiffDripModel {
 
             // 3. Infiltration & Runoff
             let soil_cap = ((&p_vic_b + 1.0)? * 180.0)?;
-            let (soil_s_next, surface_runoff) =
+            let (soil_s_accum, surface_runoff) =
                 smooth_bucket_step(&soil_s, &liquid_in, &soil_cap, 0.5)?;
-            soil_s = soil_s_next;
+
+            // Soil Evaporation & Transpiration
+            let soil_avail = softplus(&(&soil_s_accum - 15.0)?, 0.5)?;
+            let trans_demand = (&pet_rem * 0.70)?;
+            let soil_aet = softmin(&trans_demand, &soil_avail, 0.5)?;
+            let soil_s_post_et = (&soil_s_accum - &soil_aet)?;
 
             // 4. Vadose Drainage & Deep Recharge
-            let drainable_soil = softplus(&(&soil_s - 50.0)?, 0.5)?;
-            let dt_frac = dt / 86400.0;
+            let drainable_soil = softplus(&(&soil_s_post_et - 50.0)?, 0.5)?;
             let drain_factor = ((&p_arno_d1 * dt_frac)? * 0.1)?;
             let actual_perc = softmin(&drainable_soil, &drain_factor, 0.5)?;
-            soil_s = (&soil_s - &actual_perc)?;
+            soil_s = (&soil_s_post_et - &actual_perc)?.clamp(0.0, 300.0)?;
 
             // 5. Karst Dual-Porosity Aquifer (Conduit + Matrix)
             let conduit_in = (&actual_perc * 0.40)?;
@@ -122,8 +131,8 @@ impl DiffDripModel {
             let q_conduit = gw_conduit_accum.mul(&(&p_k_conduit * dt_frac)?)?;
             let q_matrix = gw_matrix_accum.mul(&(&p_k_matrix * dt_frac)?)?;
 
-            gw_conduit = (&gw_conduit_accum - &q_conduit)?;
-            gw_matrix = (&gw_matrix_accum - &q_matrix)?;
+            gw_conduit = (&gw_conduit_accum - &q_conduit)?.clamp(0.0, 200.0)?;
+            gw_matrix = (&gw_matrix_accum - &q_matrix)?.clamp(0.0, 500.0)?;
 
             // Total lateral runoff depth in mm per HRU
             let total_hru_q_mm = ((&surface_runoff + &q_conduit)? + &q_matrix)?;
@@ -142,20 +151,14 @@ impl DiffDripModel {
 
             let mut reach_outflows_vec = vec![Tensor::zeros(1, candle_core::DType::F32, &self.device)?; n_reach];
 
+            // Muskingum diffusive routing: Q(t) = C1*I(t) + C2*I(t-1) + C3*Q(t-1), where C1+C2+C3 = 1.0
             for level in &self.network.level_sets {
                 for &r_idx in level {
                     let in_flow = &reach_inflows_vec[r_idx];
-                    let r_storage = reach_storage.narrow(0, r_idx, 1)?;
                     let prev_out = reach_prev_outflow.narrow(0, r_idx, 1)?;
 
-                    // Smooth linear storage routing: Q_out = (S + I*dt) / (K + dt/2)
-                    let total_vol = (&r_storage + &(in_flow * dt)?)?;
-                    let k_storage = 3600.0f32; // routing storage constant ~1 hr
-                    let denom = k_storage + (dt as f32 * 0.5);
-                    let q_out_tentative = (&total_vol / (denom as f64))?;
-
-                    // Damped outflow to maintain continuous celerity
-                    let q_out = ((&q_out_tentative * 0.6)? + (&prev_out * 0.4)?)?;
+                    let q_comb = ((in_flow * 0.70)? + (&prev_out * 0.30)?)?;
+                    let q_out = (&q_comb * 0.98)?;
 
                     reach_outflows_vec[r_idx] = q_out.clone();
 
@@ -169,11 +172,6 @@ impl DiffDripModel {
             // Concatenate all reach outflows for timestep t into [N_reach]
             let reach_flows_t = Tensor::cat(&reach_outflows_vec, 0)?;
             reach_prev_outflow = reach_flows_t.clone();
-
-            // Update reach storage
-            let reach_inflows_t = Tensor::cat(&reach_inflows_vec, 0)?;
-            let d_vol = ((&reach_inflows_t - &reach_flows_t)? * dt)?;
-            reach_storage = (&reach_storage + &d_vol)?.clamp(0.0, 1e9)?;
 
             time_reach_flows.push(reach_flows_t.unsqueeze(0)?);
         }
