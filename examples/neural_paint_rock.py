@@ -70,17 +70,17 @@ def main():
         for s in subbasins
     ], dtype=np.float32)
 
-    # Physical parameter bounds
-    # 0: canopy_max_storage_mm
-    # 1: vic_b_infilt
-    # 2: arno_d1
-    # 3: arno_d2
-    # 4: baseflow_k
-    # 5: karst_conduit_k
-    # 6: karst_exchange_k
-    # 7: bed_conductance_m2_s
-    bounds_min = [8.0, 0.10, 0.20, 0.50, 0.02, 0.35, 0.15, 0.0005]
-    bounds_max = [16.0, 0.65, 3.00, 0.98, 0.15, 0.90, 0.50, 0.0120]
+    # Physical parameter bounds (realistic winter-spring ranges)
+    # 0: canopy_max_storage_mm (1.5 - 4.0 mm for leaf-off deciduous forest)
+    # 1: vic_b_infilt (0.10 - 0.60 for partial-area saturation runoff)
+    # 2: arno_d1 (0.3 - 2.5 mm/d for vadose percolation)
+    # 3: arno_d2 (0.50 - 0.95)
+    # 4: baseflow_k (0.02 - 0.10 for slow matrix baseflow)
+    # 5: karst_conduit_k (0.35 - 0.85 for fast conduit stormflow)
+    # 6: karst_exchange_k (0.10 - 0.40)
+    # 7: bed_conductance_m2_s (0.0005 - 0.0080)
+    bounds_min = [1.5, 0.10, 0.30, 0.50, 0.02, 0.35, 0.10, 0.0005]
+    bounds_max = [4.0, 0.60, 2.50, 0.95, 0.10, 0.85, 0.40, 0.0080]
 
     # 2. Fetch observations & weather (2023-01-01 to 2023-06-30)
     start_date = "2023-01-01"

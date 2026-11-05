@@ -62,12 +62,12 @@ impl DiffDripModel {
         let _p_k_ex = params.narrow(1, 6, 1)?.squeeze(1)?;          // col 6
         let _p_conductance = params.narrow(1, 7, 1)?.squeeze(1)?;   // col 7
 
-        // Initial state tensors [N_hru]
+        // Initial state tensors [N_hru] (winter equilibrium conditions)
         let mut canopy_s = Tensor::zeros(n_hru, candle_core::DType::F32, &self.device)?;
         let mut swe = Tensor::zeros(n_hru, candle_core::DType::F32, &self.device)?;
-        let mut soil_s = Tensor::full(40.0f32, n_hru, &self.device)?;
-        let mut gw_conduit = Tensor::full(1.0f32, n_hru, &self.device)?;
-        let mut gw_matrix = Tensor::full(5.0f32, n_hru, &self.device)?;
+        let mut soil_s = Tensor::full(55.0f32, n_hru, &self.device)?;
+        let mut gw_conduit = Tensor::full(2.0f32, n_hru, &self.device)?;
+        let mut gw_matrix = Tensor::full(15.0f32, n_hru, &self.device)?;
 
         // Reach states [N_reach]
         let mut reach_prev_outflow = Tensor::full(0.1f32, n_reach, &self.device)?;
@@ -104,10 +104,18 @@ impl DiffDripModel {
 
             let liquid_in = (&rain + &actual_melt)?;
 
-            // 3. Infiltration & Runoff
-            let soil_cap = ((&p_vic_b + 1.0)? * 180.0)?;
-            let (soil_s_accum, surface_runoff) =
-                smooth_bucket_step(&soil_s, &liquid_in, &soil_cap, 0.5)?;
+            // 3. Differentiable VIC Variable Infiltration Runoff
+            // Sub-grid partial-area saturation generates runoff even in partially saturated soils
+            let soil_max = 180.0f64;
+            let s_frac = (&soil_s / soil_max)?.clamp(0.02, 0.98)?;
+            let one_minus_s = (1.0 - &s_frac)?;
+            let log_term = one_minus_s.log()?;
+            let pow_term = (log_term.mul(&p_vic_b)?).exp()?;
+            let vic_runoff_frac = (1.0 - &pow_term)?.clamp(0.03, 0.95)?;
+
+            let surface_runoff = liquid_in.mul(&vic_runoff_frac)?;
+            let infil = (&liquid_in - &surface_runoff)?;
+            let soil_s_accum = (&soil_s + &infil)?;
 
             // Soil Evaporation & Transpiration
             let soil_avail = softplus(&(&soil_s_accum - 15.0)?, 0.5)?;
@@ -116,10 +124,10 @@ impl DiffDripModel {
             let soil_s_post_et = (&soil_s_accum - &soil_aet)?;
 
             // 4. Vadose Drainage & Deep Recharge
-            let drainable_soil = softplus(&(&soil_s_post_et - 50.0)?, 0.5)?;
-            let drain_factor = ((&p_arno_d1 * dt_frac)? * 0.1)?;
+            let drainable_soil = softplus(&(&soil_s_post_et - 40.0)?, 0.5)?;
+            let drain_factor = ((&p_arno_d1 * dt_frac)? * 0.25)?;
             let actual_perc = softmin(&drainable_soil, &drain_factor, 0.5)?;
-            soil_s = (&soil_s_post_et - &actual_perc)?.clamp(0.0, 300.0)?;
+            soil_s = (&soil_s_post_et - &actual_perc)?.clamp(5.0, 250.0)?;
 
             // 5. Karst Dual-Porosity Aquifer (Conduit + Matrix)
             let conduit_in = (&actual_perc * 0.40)?;
