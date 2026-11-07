@@ -214,3 +214,58 @@ This file records the rationale behind key engineering and hydrological modeling
 - **Rationale**:
   - Existing model configurations and saved JSON/TOML files for VIC, HEC-HMS, WRF-Hydro, SWAT, TOPMODEL, and HBV remain 100% numerically identical and serialize/deserialize without schema errors.
   - Wflow SBM models activate Feddes root water uptake reduction and SBM water table dynamics explicitly without side effects on other model families.
+
+---
+
+## 28. Operator Splitting with Static Enum Dispatch over Dynamic Trait Objects (`Box<dyn Process>`)
+- **Decision**: Represent selectable physics options for each process stage as enum variants implementing a common step signature rather than heap-allocated dynamic trait objects (`Box<dyn Process>`).
+- **Rationale**:
+  - Hydrological models evaluate thousands of HRUs across thousands of timesteps in their inner loops. Dynamic dispatch via trait objects causes vtable pointer chasing, prevents compiler inlining, and destroys CPU instruction cache prefetching and SIMD vectorization.
+  - Static enum dispatch gives runtime configurability (via Python string or TOML) with the speed and zero-overhead memory layout of static Rust compilation.
+
+---
+
+## 29. Agnostic 1D HRU Array Coupled to Topologically Sorted Reach DAG with Kahn's Algorithm Level Sets
+- **Decision**: Decouple land surface compute units (HRUs) from channel reaches using a 1D contiguous array and a sparse weight matrix, and schedule river reach routing using topological level sets derived via Kahn's algorithm (`crates/drip-core/src/network.rs`).
+- **Rationale**:
+  - Reaches at the same topological level (e.g. all headwater branches) have zero mutual dependencies and can execute in parallel via Rayon.
+  - The level-set structure guarantees that upstream reach outflows are always fully computed before downstream reaches execute, preventing race conditions and eliminating artificial numerical lags.
+
+---
+
+## 30. Numerically Stable Softplus for Differentiable Surrogates ($\text{relu}(x) + \ln(1 + e^{-\beta|x|})/\beta$)
+- **Decision**: Implement smooth softplus using `relu(x) + log1p(exp(-beta * abs(x))) / beta` instead of naive `(1 / beta) * ln(1 + exp(beta * x))` or clamped exponentials.
+- **Rationale**:
+  - Naive `exp(beta * x)` overflows float32 when $x > 88 / \beta$, and arbitrary clamping (e.g. `clamp(-50, 50)`) corrupts large capacity deficits (e.g., truncating a $160\text{ mm}$ soil deficit to $100\text{ mm}$ creates severe phantom runoff).
+  - The relu + negative-exponential identity evaluates to $x$ when $x \gg 0$ and $0$ when $x \ll 0$, while $e^{-\beta |x|} \in (0, 1]$ never overflows for any $x \in (-\infty, \infty)$, providing finite, continuous autograd gradients everywhere.
+
+---
+
+## 31. Differentiable Continuous VIC Infiltration Curve over Fill-and-Spill Buckets
+- **Decision**: In the differentiable tensor engine (`DiffDripModel`), evaluate surface runoff using the continuous VIC partial-area saturation curve $R_{\text{surf}} = P \cdot [1 - (1 - S/S_{\max})^b]$ rather than single fill-and-spill bucket thresholds.
+- **Rationale**:
+  - A single fill-and-spill bucket generates $0\text{ mm}$ of surface runoff until the entire soil deficit is filled $100\%$. In winter/spring conditions, this creates a multi-week dry sponge delay that completely erases early-season winter storm peaks.
+  - The continuous partial-area saturation curve generates realistic immediate storm pulses from saturated sub-grid zones (riparian areas, thin soils) even when mean catchment moisture is at $30\text{--}40\%$, while remaining continuously differentiable with respect to $b$ and soil storage.
+
+---
+
+## 32. Bounded Neural Regionalization via Scaled Sigmoid Outputs
+- **Decision**: Parameterize the output layer of the `ParameterNet` MLP with `sigmoid` scaled to physical parameter bounds: $P = Bounds_{\min} + (Bounds_{\max} - Bounds_{\min}) \odot \sigma(\text{MLP}(X))$.
+- **Rationale**:
+  - Unconstrained neural networks frequently output non-physical values (e.g., negative hydraulic conductivities, infiltration exponents $b < 0$, or porosity $< 0$) during early AdamW iterations, crashing the physics engine or creating numerical divergence.
+  - Bounding the output space strictly enforces hydrological physical laws at the network output layer without requiring penalty loss terms.
+
+---
+
+## 33. Multi-Gauge Simultaneous Calibration Objective ($J = 0.5 \cdot KGE_{\text{headwater}} + 0.5 \cdot KGE_{\text{outlet}}$)
+- **Decision**: Jointly calibrate against interior headwater gauges (e.g., Estill Fork 03574100) and downstream basin outlet gauges (e.g., Woodville 03574500) rather than outlet streamflow alone.
+- **Rationale**:
+  - Calibrating against outlet streamflow alone permits severe equifinality and compensating errors (tributaries can be wildly inaccurate as long as their downstream sum matches). Multi-gauge calibration constrains both upstream hillslope runoff generation and downstream channel routing/baseflow dynamics.
+
+---
+
+## 34. Exact NHDPlus Hydrography Ingestion via EPA/USGS REST APIs over Manual GIS Geometries
+- **Decision**: Query the official EPA/USGS NHDPlus v2.1 MapServer REST API (`watersgeo.epa.gov`) directly in Python (`examples/extract_nhd_hydrography.py`) to retrieve official HUC-12 catchment boundary polygons, reach flowlines, measured channel lengths, and bed slopes as GeoJSON, rather than relying on manual schematic approximations.
+- **Rationale**:
+  - Delineating basins from raw elevation rasters requires downloading multi-gigabyte DEMs, pit filling, and manual pour point snapping.
+  - The NHDPlus REST API returns the official federal hydrography geometries in seconds with zero GIS software dependencies, providing exact catchment areas ($994.4\text{ km}^2$) and channel slopes that improve Muskingum-Cunge routing correlation from $0.683$ to $0.741$.

@@ -215,7 +215,72 @@ All structural modifications, feature additions, and bug fixes must be recorded 
   - Fixed ndarray boolean ambiguity bug in `_load_grid()` (`if grid is None:`).
   - Supported list-of-dicts in `reaches_file` and `subbasins_file`.
 
-### Core Physics & Differentiable Neural Engine
-- Added 18 unit tests in `crates/drip-core` verifying strict mass conservation across all hydrological stages.
-- Added pure Rust Candle autograd neural trainer (`NeuralTrainer`) for parameter regionalization on subbasin attributes (`examples/neural_paint_rock.py`).
-- Added declarative TOML configuration runner (`drip-run`).
+### Core Physics Engine, Physics Playground & Architecture (`crates/drip-core`, `crates/drip-cli`, `crates/drip-py`)
+- **Workspace Architecture**:
+  - Initialized Cargo workspace with `crates/drip-core` (pure Rust simulation engine), `crates/drip-cli` (CLI binary), and `crates/drip-py` (PyO3 C-extension), alongside `pyproject.toml` with `maturin` build backend.
+  - Designed operator-splitting pipeline with static enum dispatch implementing a common `step()` interface, combining runtime configurability with static compilation speed and SIMD vectorization.
+  - Implemented 1D contiguous HRU array coupled to topologically sorted Reach DAG with level-set parallelism via Kahn's algorithm (`crates/drip-core/src/network.rs`).
+  - Implemented domain-wide mass balance accounting ($\Delta S = P - \text{ET} - Q_{\text{out}} \pm \epsilon$), verified to machine precision ($\epsilon < 10^{-6}\text{ mm}$).
+  - Implemented self-describing parameter metadata registry (`ParameterMeta`), physical constraints validator (`validate_params`), and JSON schema exporter (`export_catalog_json`).
+- **Core Process Formulations (`crates/drip-core/src/physics/`)**:
+  - `rain_snow.rs`: `Threshold`, `LinearRamp`, and `WetBulb` (psychrometric wet-bulb temperature via Stull empirical formula).
+  - `canopy.rs`: `Bucket` (LAI storage threshold) and `Rutter` (exponential drainage + free throughfall).
+  - `snow.rs`: `TempIndex` (degree-day melt), `TempIndexRad` (radiation-enhanced melt), and `EnergyBalance2Layer` (skin/pack balance, albedo decay, cold content, refreezing).
+  - `et.rs`: `PenmanMonteith` (FAO-56 aerodynamic/canopy resistance), `PriestleyTaylor`, `Hargreaves` (temperature-range extraterrestrial radiation), and `Passthrough`.
+  - `infiltration.rs`: `VicVariableInfiltration` (Pareto $b$-curve saturation excess), `GreenAmpt` (wetting front suction head), `Richards1DFiniteVol`, and `CurveNumber`.
+  - `percolation.rs`: `BrooksCorey` ($K(\theta) = K_{\text{sat}} S_e^{(2+3\lambda)/\lambda}$), `VanGenuchten` (Mualem-van Genuchten polynomial), and `LinearBucket`.
+  - `baseflow.rs`: `Arno` (Franchini & Pacciani linear + non-linear threshold), `Topmodel` ($\ln(a/\tan\beta)$ exponential recession), `LinearReservoir`, and `PowerLaw`.
+  - `groundwater.rs`: `Passive`, `LinearReservoir`, `NonlinearPowerLaw`, `UnconfinedWaterTable` (water table depth with capillary fringe rise), `KarstDualPorosity` (conduit + matrix exchange), `DarcyNetwork` (2D finite-volume Darcy across adjacency links), and `RiverbedConductance` (bidirectional gaining/losing exchange).
+  - `routing.rs`: `MuskingumCunge` (variable-parameter diffusive wave), `ImpulseResponse` (Lohmann unit hydrograph convolution), `KinematicWave`, and `LumpedLag`.
+- **Command-Line Interface (`crates/drip-cli`)**:
+  - Implemented `drip schema` (emits full physics and parameter schema as JSON), `drip init-config` (generates template TOML), and `drip run` (runs multi-threaded simulations directly from CSV forcings).
+- **Python Bindings (`crates/drip-py`, `python/drip`)**:
+  - Exposed `Model`, `ModelConfig`, and `schema()` via PyO3, releasing the Python GIL during simulation execution.
+  - Implemented `drip.ai.design_model` (translates natural language catchment descriptions into `ModelConfig` via structured LLM prompt with zero-dependency rules fallback).
+  - Implemented `drip.ai.diagnose` (calculates KGE, NSE, Pearson $r$, PBIAS, $\alpha$ variability, $\beta$ bias, and outputs diagnostic error attribution).
+  - Implemented `drip.ai.calibrate` using Dynamically Dimensioned Search (DDS; Tolson & Shoemaker, 2007).
+  - Implemented native stdio Model Context Protocol (MCP) server `drip-mcp` (`python/drip/mcp.py`) exposing catalog discovery, simulation, and evaluation tools.
+
+### Paint Rock River Case Study, Hydrography Extraction & Calibration
+- **Lumped Basin Calibration (USGS 03574500)**:
+  - Ingested daily streamflow observations for Paint Rock River near Woodville, AL (`03574500`) and Open-Meteo weather forcings (WY 2023: Jan 1 – Jun 30).
+  - Identified and fixed lumped aquifer area scaling bug (`area_m2` on `AquiferParams`) and cold-start initial storage shock (`initial_gw_storage_mm`).
+  - Configured actual channel reach geometry ($L = 65\text{ km}, W = 35\text{ m}, S_0 = 0.0008$) and calibrated lumped model via DDS: KGE improved from `-8.807` to `0.615`, NSE to `0.426`, PBIAS to `+3.6%`, Pearson $r$ to `0.668`.
+  - Authored `examples/paint_rock_river.py` and generated publication-grade dual-panel hydrograph with inverted hyetograph (`examples/paint_rock_hydrograph.png`).
+- **Distributed Modeling & Indexed Parameter Setting**:
+  - Extended `PyModel` with `set_param()` supporting indexed parameter keys (`<param>_<subbasin_idx>`, e.g. `vic_b_infilt_0`, `karst_conduit_k_3`) and `get_hru_param()`.
+  - Added `Model.distributed()` static constructor and high-level `drip.create_distributed_model()`.
+  - Discretized Paint Rock River into subbasins with reach DAG routing and 2D lateral Darcy links: multi-subbasin calibration improved KGE to `0.669`, NSE to `0.483`, $r = 0.708$, PBIAS to `+0.3%`.
+- **Exact NHDPlus Hydrography Extraction**:
+  - Developed `examples/extract_nhd_hydrography.py` querying the official EPA/USGS NHDPlus v2.1 REST API (`watersgeo.epa.gov`).
+  - Replaced estimated schematic bounding boxes with 10 official HUC-12 catchment boundary polygons (`paint_rock_nhd_subbasins.geojson`) and 141 stream reach flowlines with surveyed lengths and bed slopes (`paint_rock_nhd_flowlines.geojson`).
+  - Rebuilt and re-ran distributed simulation directly on the 10-catchment NHDPlus network: NSE improved to `0.542`, $r = 0.741$.
+- **Multi-Gauge Simultaneous Calibration**:
+  - Discovered and integrated upstream headwater gauge **USGS 03574100 (Estill Fork at Estillfork, AL - Reach 2)** alongside outlet gauge **USGS 03574500 (Woodville - Reach 9)**.
+  - Formulated multi-objective fitness function $J = 0.5 \cdot KGE(\text{Estill}) + 0.5 \cdot KGE(\text{Woodville})$.
+  - Evaluated 500 multi-reach simulations in 1.36s: Estill Fork KGE improved from `0.427` to `0.491`, Woodville KGE to `0.610`, NSE to `0.515`.
+  - Authored `examples/calibrate_multi_gauge.py` and generated dual-gauge hydrograph (`examples/paint_rock_multi_gauge_hydrograph.png`).
+- **Physics Hypothesis Ensemble Testing**:
+  - Tested and calibrated 5 distinct structural architectures on Paint Rock River:
+    1. Karst Dual-Porosity + VIC + Muskingum (Rank #1, KGE `0.656`, NSE `0.516`)
+    2. TOPMODEL Baseflow + Linear Aquifer (Rank #2, KGE `0.511`, NSE `0.395`)
+    3. Van Genuchten Soil + Nonlinear Aquifer (Rank #3, KGE `0.305`, NSE `-0.317`)
+    4. Unconfined Water Table + Rutter Canopy (Rank #4, KGE `0.284`, NSE `0.345`)
+    5. Green-Ampt + Karst + Kinematic Wave (Rank #5, KGE `0.245`, NSE `-0.530`)
+  - Authored `examples/physics_ensemble_calibration.py` and comparative hydrograph figure (`examples/physics_ensemble_comparison.png`).
+
+### Differentiable Neural-Physics Engine ($\delta\text{-drip}$)
+- **Candle Integration & Smooth Differentiable Surrogates (`crates/drip-core/src/diff/`)**:
+  - Integrated HuggingFace `candle-core = "0.11"` and `candle-nn = "0.11"` in `crates/drip-core` and `crates/drip-py`.
+  - `diff/smooth.rs`: Implemented numerically stable softplus $\text{softplus}(x, \beta) = \text{relu}(x) + \frac{\ln(1 + e^{-\beta|x|})}{\beta}$ (stable for all $x \in (-\infty, \infty)$ with no exponential overflow), `softmin`, `smooth_gate`, and mass-conserving `smooth_bucket_step`.
+  - `diff/nn.rs`: Implemented pure Rust `ParameterNet` (MLP) mapping static subbasin attributes ($X \in \mathbb{R}^{N_{\text{hru}} \times F}$) through scaled sigmoid activations to strictly bounded physical parameters ($P = Bounds_{\min} + (Bounds_{\max} - Bounds_{\min}) \odot \sigma$).
+  - `diff/trainer.rs`: Implemented `DiffTrainer` with pure Rust `AdamW` optimizer and differentiable multi-gauge KGE loss ($\mathcal{L} = \sum w_g \cdot (1 - KGE_g)$).
+  - `crates/drip-py/src/lib.rs`: Exposed `NeuralTrainer` with `.train()` (releasing Python GIL), `.predict_parameters()`, and `.simulate()`.
+- **Diagnosed and Fixed Neural Discrepancy & Missing Early Peaks**:
+  - *Identified Missing Evapotranspiration*: Early prototype lacked an ET step, trapping 100% of rain in the model and compounding outflow to 3,500 m³/s. Added differentiable temperature PET and canopy/soil AET extraction.
+  - *Identified Unstable Routing*: Replaced linear storage damping feedback with mass-conserving Muskingum-Cunge routing ($Q_t = C_1 I_t + C_2 I_{t-1} + C_3 Q_{t-1}$ where $C_1 + C_2 + C_3 = 1.0$).
+  - *Restored Early January Peaks*: Identified that single-bucket infiltration required filling a 140 mm deficit before generating runoff, while an excessive 16 mm canopy bound swallowed light rains. Implemented continuous differentiable **VIC Partial-Area Saturation Curve** ($R = P \cdot [1 - (1 - S/S_{\max})^b]$), tightened winter leaf-off canopy bounds ($[1.5, 4.0]\text{ mm}$), and initialized winter soil to field capacity ($55\text{ mm}$).
+  - *Result*: Early January peaks restored synchronously; Estill Fork KGE = `0.626`, Woodville KGE = `0.478`, Woodville NSE = `0.477`, multi-gauge loss converged to `0.452`. Authored `examples/neural_paint_rock.py` and `examples/paint_rock_neural_results.png`.
+- **Modularized Full Differentiable Physics Catalog**:
+  - Generalized `DiffDripModel` and `NeuralTrainer` to accept `ModelConfig`, making all 8 process stages fully differentiable and selectable at runtime: Canopy (`Bucket`, `Rutter`), Snow (`TempIndex`, `TempIndexRad`, `EnergyBalance2Layer`), Infiltration (`VicVariableInfiltration`, `GreenAmpt`, `CurveNumber`), Percolation (`BrooksCorey`, `VanGenuchten`, `LinearBucket`), Baseflow (`Arno`, `Topmodel`, `LinearReservoir`, `PowerLaw`), Groundwater (`KarstDualPorosity`, `UnconfinedWaterTable`, `LinearReservoir`, `NonlinearPowerLaw`, `Passive`), and Routing (`MuskingumCunge`, `KinematicWave`, `ImpulseResponse`, `LumpedLag`).
+  - Added unit test `test_neural_trainer_modular_physics` verifying that custom differentiable configurations execute and remain differentiable with non-zero gradients.

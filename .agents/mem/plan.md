@@ -45,8 +45,13 @@
   - Fast calibration execution mode (`return_grids=False`).
 - [x] **Benchmarks & Case Studies**:
   - HEC-HMS exact replication and synthetic hydrograph verification (`tests/test_hms_verification.py`, `examples/verify_hms_replication.py`).
-  - Paint Rock River multi-subbasin distributed calibration (USGS 03574100 & 03574500).
-  - Pure Rust Candle neural parameter regionalization (`examples/neural_paint_rock.py`).
+  - Paint Rock River lumped calibration (USGS 03574500): fixed aquifer area scaling and initial storage shock, improving KGE from `-8.807` to `0.615` (NSE `0.426`, PBIAS `+3.6%`).
+  - Paint Rock River multi-subbasin distributed modeling: indexed parameter setting (`<param>_<idx>`) and 2D Darcy groundwater connections, reaching KGE `0.669`, NSE `0.483`, $r = 0.708$, PBIAS `+0.3%`.
+  - Exact NHDPlus hydrography extraction via EPA/USGS REST API (`extract_nhd_hydrography.py`): retrieved 10 official HUC-12 catchment boundary polygons and 141 surveyed stream reaches with measured slopes and lengths, improving routing NSE to `0.542` and $r = 0.741$.
+  - Multi-gauge simultaneous calibration: joint optimization on headwater gauge USGS 03574100 (Estill Fork - Reach 2) and outlet gauge USGS 03574500 (Woodville - Reach 9), achieving Estill Fork KGE `0.491` and Woodville KGE `0.610` (NSE `0.515`) in 1.36s.
+  - Structural physics hypothesis ensemble: evaluated and calibrated 5 distinct model architectures on Paint Rock River, confirming Karst Dual-Porosity + VIC + Muskingum as the top-ranking configuration (KGE `0.656`, NSE `0.516`).
+  - Differentiable neural-physics parameter estimation ($\delta\text{-drip}$): pure Rust Candle autograd engine, numerically stable softplus, continuous VIC partial-area saturation curve, and multi-gauge `AdamW` training (`examples/neural_paint_rock.py`) achieving Estill Fork KGE `0.626` and Woodville KGE `0.478` (NSE `0.477`).
+  - Modularized differentiable physics: generalized `DiffDripModel` and `NeuralTrainer` to accept `ModelConfig` across all 8 process stages.
   - Utah Lake, Provo, and Spanish Fork 1 km 2D gridded VIC simulation (WY 2020–2024, GridMET NetCDF, SNOTEL SWE verification, and physical diversion modeling).
 - [x] **Declarative Configuration Engine & CLI (`drip-run`)**:
   - Added declarative TOML/JSON model building and pipeline execution (`drip.build_from_config`, `drip.run_from_config`, `drip.load_config`).
