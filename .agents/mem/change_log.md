@@ -1,0 +1,221 @@
+# Repository Change Log
+
+All structural modifications, feature additions, and bug fixes must be recorded in this file.
+
+---
+
+## [Unreleased / Recent Updates]
+
+### Deltares Wflow.jl Land Hydrology SBM Suite & Preset (`wflow_sbm` / `wflow`)
+- **Added Dedicated Wflow SBM Physics Module (`crates/drip-core/src/physics/wflow.rs`)**:
+  - Implemented `step_gash_canopy`: Gash (1979) analytical interception with saturation threshold $P' = -\frac{\bar{R} S}{\bar{E}_w} \ln[1 - \frac{\bar{E}_w}{\bar{R}} (1 - p - p_t)^{-1}]$, wetting-up phase, wet canopy evaporation, throughfall, and LAI climatology ($S_{\text{leaf,max}} = S_{\text{leaf}} \cdot \text{LAI}$, $S_{\text{canopy,max}} = S_{\text{leaf,max}} + S_{\text{wood,max}}$, $p = \exp(-k \cdot \text{LAI})$). Strict mass conservation.
+  - Implemented `step_modified_rutter_canopy`: sub-daily simplified Rutter without drainage, fixed stemflow fraction ($0.1 \times f_{\text{canopygap}}$), direct throughfall, and canopy capacity overflow. Strict mass conservation.
+  - Implemented `step_hbv_snow_and_glacier`: HBV-96 snow routine with dry snow (`swe_mm`) and liquid pore water (`snow_liquid_mm`), degree-day melt, refreezing ($s_{\text{refreeze}} = 0.05$), liquid water holding capacity ($s_{\text{whc}} = 0.10$), and snow runoff.
+  - Implemented HBV-light glacier module: cell glacier fraction ($f_{\text{glacier}}$), glacier ice storage (`glacier_store_mm`), snow-to-ice conversion ($g_{\text{snow to ice}}$), and degree-day glacier melt ($g_{\text{ddf}}$) when snowpack on glacier $< 10$ mm.
+  - Implemented Feddes root water uptake reduction: `feddes_water_uptake_reduction` evaluating $\alpha(h)$ across pressure heads $h_1$ (anoxia), $h_2$ (field capacity), $h_3(T_p)$ (critical drought stress dynamically interpolated with potential transpiration between 1 and 5 mm/d), and $h_4$ (wilting point).
+  - Implemented Brooks-Corey suction head: `brooks_corey_pressure_head` from volumetric moisture $\theta$.
+  - Implemented `wet_roots_fraction`: sigmoid function with `root_dist_par` based on water table depth and rooting depth.
+  - Implemented `step_wflow_infiltration`: partitioned compacted / non-compacted infiltration, near-surface soil temperature dynamics ($T_{\text{soil}}^t = T_{\text{soil}}^{t-1} + w_{\text{soil}}(T_{\text{air}} - T_{\text{soil}}^{t-1})$), frozen soil infiltration reduction factor ($f_{\text{frozen}}$), Hortonian infiltration excess, and saturation excess overland flow.
+  - Implemented `step_wflow_percolation`: multi-layer Brooks-Corey unsaturated transfer ($c_n = (2 + 3\lambda)/\lambda$), exponential and exponential-constant $K_{\text{sat}}(z)$ depth profiles, and unsaturated to saturated store drainage ($Q_{\text{transfer,pot}} = K_{v0} \Delta t \exp(-f_{Kv} z_{\text{watertable}}) \frac{S_{\text{unsat}}}{S_{\text{deficit}}}$).
+  - Implemented `step_wflow_groundwater`: SBM saturated store tracking with water table depth, Zammouri/Wang capillary rise ($C_{\text{act}} = C_{\text{max}} (1 - z_{\text{watertable}} / z_{\text{cap,maxdepth}})^{n_{\text{cap}}}$), saturated zone leakage ($L_{\text{max}}$), and Topog_SBM lateral kinematic wave baseflow.
+  - Implemented `step_water_demand_and_irrigation`: non-irrigation gross/net demand with return flow ($f_{\text{return}} = 1 - d_{\text{net}} / d_{\text{gross}}$), non-paddy irrigation (depletion below $h_3$), and paddy ponding irrigation ($h_{\text{min}}, h_{\text{opt}}, h_{\text{max}}$).
+- **Core Configuration & Type Extensions (`crates/drip-core`)**:
+  - `crates/drip-core/src/config.rs`: Added `CanopyOption::Gash`, `CanopyOption::ModifiedRutter`, `SnowOption::HbvSnow`, `InfiltrationOption::WflowSbm`, `PercolationOption::WflowSbm`, `BaseflowOption::WflowSbm`, `GroundwaterOption::WflowSbm`, and `ModelPreset::WflowSbm`. Configured standardized preset in `ModelConfig::from_preset(ModelPreset::WflowSbm)`.
+  - `crates/drip-core/src/types.rs`: Added Wflow parameters to `HruParams` with serde defaults (`gash_r_bar_mm_h`, `gash_evap_wet_mm_h`, `canopy_gap_fraction`, `stemflow_fraction`, `specific_leaf_storage_mm`, `storage_wood_mm`, `canopy_k_extinction`, `snow_refreeze_factor`, `snow_whc`, `glacier_fraction`, `glacier_melt_factor_mm_c_d`, `glacier_melt_t_thresh_c`, `glacier_snow_to_ice_rate`, `feddes_h1_cm` .. `feddes_h4_cm`, `feddes_alpha_h1`, `root_dist_par`, `air_entry_pressure_head_cm`, `f_kv_decay_m`, `z_exp_m`, `z_layered_m`, `compacted_fraction`, `compacted_infil_factor`, `w_soil`, `f_red_frozen`, `soil_infiltration_reduction_flag`, `feddes_reduction_flag`, `capillary_max_depth_m`, `capillary_n`, `max_leakage_mm_d`, `open_water_fraction`, `non_irrigation_gross_demand_mm_d`, `non_irrigation_net_demand_mm_d`, `irrigation_trigger`, `irrigation_efficiency`, `irrigation_max_rate_mm_d`, `paddy_h_min_mm`, `paddy_h_opt_mm`, `paddy_h_max_mm`, `surface_water_abstraction_fraction`). Added state fields to `HruState` (`glacier_store_mm`, `soil_temp_c`, `paddy_depth_mm`, `water_table_depth_m`, `sbm_saturated_store_mm`) and flux fields to `HruFluxes` (`glacier_melt_mm`, `leakage_mm`, `irrigation_applied_mm`, `return_flow_mm`).
+  - `crates/drip-core/src/physics/canopy.rs`: Integrated `step_gash_canopy` and `step_modified_rutter_canopy`.
+  - `crates/drip-core/src/physics/snow.rs`: Integrated `step_hbv_snow_and_glacier`.
+  - `crates/drip-core/src/physics/et.rs`: Integrated Feddes root water uptake reduction and Brooks-Corey suction head with `feddes_reduction_flag`.
+  - `crates/drip-core/src/physics/infiltration.rs`: Integrated `step_wflow_infiltration`.
+  - `crates/drip-core/src/physics/percolation.rs`: Integrated `step_wflow_percolation`.
+  - `crates/drip-core/src/physics/baseflow.rs`: Integrated Topog_SBM lateral kinematic wave baseflow.
+  - `crates/drip-core/src/physics/groundwater.rs`: Integrated `step_wflow_groundwater`.
+  - `crates/drip-core/src/diff/engine.rs`: Added match arms for all new Wflow options in differentiable Candle tensor pipeline.
+  - `crates/drip-core/src/engine.rs`: Configured `DripModel::from_preset(ModelPreset::WflowSbm)` with standard 4-layer profile (`[0.05, 0.05, 0.30, 0.80]` m). Added near-surface soil temperature dynamics and irrigation water accounting during stepping. Included glacier ice and paddy ponding storage in domain mass balance auditing.
+  - `crates/drip-core/src/schema.rs`: Registered `wflow_sbm` preset metadata and updated stage options list.
+- **Python Bindings & High-Level API (`crates/drip-py`, `python/drip`)**:
+  - `crates/drip-py/src/lib.rs`: Added string parsers for `"gash"`, `"modified_rutter"`, `"hbv_snow"`, `"wflow_sbm"` (and aliases `"wflow"`, `"sbm"`). Exposed Wflow parameters in `set_param`, `set_param_grid`, `set_param_array`, and `get_hru_param`.
+  - `python/drip/__init__.py`: Registered `"wflow_sbm"` and `"wflow"` in `drip.presets()` with standard literature calibration bounds.
+  - `tests/test_model_presets.py`: Added `test_wflow_sbm_full_hydrology` and updated `test_presets_catalog` and `test_preset_lumped_simulation`.
+  - `docs/concepts/presets.md`: Documented Section 7 Deltares Wflow.jl SBM preset, physics configurations, and calibration bounds.
+
+### 2D Raster Grid Modeling, Native `[T, y, x]` I/O & Kinematic Wave Overland Flow
+- **Added Kinematic Wave Overland Sheet Flow (`TransformOption::KinematicWave`)**:
+  - `crates/drip-core/src/config.rs`: Added `TransformOption::KinematicWave`.
+  - `crates/drip-core/src/types.rs`: Added `overland_manning_n: f64` (default $0.15$), `slope: f64` (default $0.01$), and `flow_length_m: f64` (default $1000.0$) to `HruParams` with serde defaults. Added `overland_flow_mm: f64` and `runon_mm: f64` to `HruFluxes`.
+  - `crates/drip-core/src/physics/transform.rs`: Implemented implicit backward-Euler Manning overland sheet flow solved via Newton-Raphson:
+    $$h + \left(\frac{\Delta t \sqrt{S_0}}{100 L n_{\text{ov}}}\right) h^{5/3} = h_{\text{avail}}$$
+    Yields unconditionally stable overland routing for arbitrary cell dimensions ($\Delta x \sim 10\text{--}1000\text{ m}$) and large timesteps ($\Delta t = 1\text{ h -- }24\text{ h}$) with strict machine-precision mass conservation.
+- **Added Cell-to-Cell Overland Routing & Run-On Re-Infiltration**:
+  - `crates/drip-core/src/network.rs`: Added `overland_downstream: Option<Vec<Option<usize>>>` and `overland_topo_order: Option<Vec<usize>>` to `ReachNetwork`. Added `with_overland_routing()` builder that validates the overland DAG for cycles via Kahn's algorithm.
+  - `crates/drip-core/src/network.rs`: Fixed `ReachNetwork::single_reach(num_hrus)` weight assignment to `1.0` (was previously divided by $N$, which undercounted lateral inflow for multi-HRU single reach models).
+  - `crates/drip-core/src/engine.rs`: Ordered HRU stepping by `overland_topo_order`. Routed overland outflow from cell $i$ to downslope receiving cell $j$ as surface run-on $q_{\text{runon}}$, allowing upslope overland flow to re-infiltrate in downslope vegetative/pervious cells before entering stream reaches.
+  - `crates/drip-core/src/engine.rs`: Ensured only terminal overland cells (or stream channel cells) discharge overland runoff into reach lateral inflow. Routed aquifer baseflow to the specific reach mapped to that HRU cell.
+  - `crates/drip-core/src/physics/groundwater.rs`: Updated lateral Darcy flux limiter to scale by each cell's actual area (`aquifer_params[i].area_m2`) rather than hardcoded 1 km².
+- **Added Spatial Field Collection to Model Outputs**:
+  - `crates/drip-core/src/engine.rs`: Added per-HRU spatial fields to `StepOutput` and `SimulationOutput`: `hru_et_mm`, `hru_surface_runoff_mm`, `hru_overland_flow_mm`, `hru_overland_storage_mm`, `hru_swe_mm`, `hru_soil_moisture` (depth-weighted root-zone fraction), and `hru_recharge_mm`.
+- **Added Native `[T, y, x]` Interface & Parameter Grid Setters in PyO3 (`crates/drip-py/src/lib.rs`)**:
+  - Added `grid_shape`, `active_mask`, and `active_indices` getters on `PyModel`.
+  - Added `Model.grid(...)` static constructor building 2D grid models directly from shape, cell resolution, active mask, 2D DEM, slopes, D8 flow directions, and optional 2D Darcy groundwater links.
+  - Extended `Model.step()` to accept scalar or 2D `[ny, nx]` arrays and return 2D `[ny, nx]` NumPy arrays for all state/flux fields when `grid_shape` is set.
+  - Extended `Model.run()` to accept 1D `[T]`, 2D `[T, N_hru]`, or 3D `[T, ny, nx]` NumPy arrays for meteorological forcings (`precip_mm`, `temp_c`, etc.) without requiring user-side flattening.
+  - Formatted `Model.run()` outputs as 3D NumPy arrays `[T, ny, nx]` with `np.nan` for inactive cells outside the watershed mask.
+  - Added `Model.set_param_grid(name, array_2d)` and `Model.set_param_array(name, array_1d)` for bulk spatial parameter updates.
+- **Added High-Level Python Grid Functions (`python/drip/__init__.py`)**:
+  - Implemented `drip.create_grid_model(shape, dx_m, dy_m, ...)`: high-level factory automating DEM slope derivation, D8 overland topology, 2D Darcy links, and canonical land-cover profile initialization.
+  - Implemented `drip.apply_land_cover(model, land_cover_grid, ...)`: updates physical parameters (`canopy_max_storage_mm`, `vic_b_infilt`, `scs_curve_number`, `impervious_fraction`, `overland_manning_n`, LAI, albedo) across the raster in-place to evaluate land-cover transitions.
+  - Added `overland_manning_n` defaults to all canonical profiles in `land_cover_profiles()` (`forest`: 0.35, `wetland`: 0.25, `grassland`: 0.15, `cropland`: 0.08, `bare_soil`: 0.05, `urban`: 0.015).
+  - Added parameters to `VALID_HRU_PARAMS`.
+- **Added Declarative TOML Grid Support (`python/drip/config.py`)**:
+  - Supported `[domain] type = "grid"` with `shape = [ny, nx]`, `dx_m`, `dy_m`, and raster file inputs (`.npy`, `.csv`).
+  - Preserved 3D spatial dimensions for NetCDF forcing ingestion when modeling gridded domains.
+- **Added Tests & Documentation**:
+  - `tests/test_grid_model.py`: Added 7 unit and integration tests verifying 3D I/O, masking, D8 overland cascade, land-cover change, 2D step, and declarative TOML config. All 42 tests passing.
+  - Documented `create_grid_model` and `apply_land_cover` in `docs/reference/python-api.md`.
+  - Added Section 6 "2D Raster Grid Modeling & Land-Cover Change" to `docs/guides/distributed-modeling.md`.
+  - Documented `kinematic_wave` formulation and equations in `docs/physics/infiltration-transform.md`.
+  - Added overland routing parameters to `docs/reference/parameter-catalog.md` and gridded domain schema to `docs/guides/declarative-config.md`.
+
+### Comprehensive Material for MkDocs Documentation Suite
+- **Added MkDocs Configuration & Infrastructure**:
+  - Added root `mkdocs.yml` configured with Material theme (dark/light palette toggle, navigation tabs, sticky TOC, search).
+  - Integrated `pymdownx.arithmatex` with client-side KaTeX rendering (`docs/js/katex.js` and CDN CSS/JS) for mathematical equations.
+  - Integrated `pymdownx.superfences` custom fences for native client-side Mermaid.js diagram and flowchart rendering.
+  - Integrated `mkdocstrings[python]` for Python API docstring extraction directly from source code.
+  - Added `docs` dependency group (`mkdocs-material>=9.5`, `mkdocstrings[python]>=0.24`, `pymdown-extensions>=10.7`) to `pyproject.toml`.
+  - Added `site/` to `.gitignore`.
+- **Created Complete 17-Page Technical Documentation Hierarchy**:
+  - `docs/index.md`: System architecture, water cycle Mermaid diagram, core capabilities, and quick Python simulation example.
+  - `docs/getting-started.md`: Build/install prerequisites, lumped simulation, multi-subbasin distributed modeling, and CLI quickstarts.
+  - `docs/concepts/architecture.md`: Mathematical coupling across HRUs, Aquifers, and Reaches; Reach DAG topological level sets; 2D lateral Darcy flow; stream-aquifer exchange; mass conservation verification.
+  - `docs/concepts/presets.md`: Full specification, soil layering, and calibration bounds for the 6 canonical models (`hec_hms`, `vic`, `wrf_hydro`, `swat`, `topmodel`, `hbv`).
+  - `docs/physics/overview.md`: 12-stage sequential execution pipeline, stage compatibility table, mass invariants, and schema querying.
+  - `docs/physics/atmospheric-canopy-snow.md`: Rain/snow partitioning (`threshold`, `linear_ramp`, `wet_bulb`), canopy interception (`bucket`, `rutter`), snowpack energy balance/melt, and Penman-Monteith/Priestley-Taylor/Hargreaves ET with monthly LAI/albedo phenology.
+  - `docs/physics/infiltration-transform.md`: Infiltration formulations (VIC $b$-curve, Green-Ampt, SCS Curve Number, Initial & Constant, Noah-MP Schaake, SWAT CN, TOPMODEL saturation-excess, HBV $\beta$, Richards 1D) and overland transforms (SCS UH, Clark UH, SWAT surlag, custom UH).
+  - `docs/physics/subsurface-groundwater.md`: Brooks-Corey and Van Genuchten percolation, ARNO nonlinear baseflow, unconfined water table vs. karst dual-porosity aquifers, 2D lateral Darcy networks, and bidirectional stream-aquifer conductance.
+  - `docs/physics/routing.md`: Muskingum-Cunge, classic Muskingum, Kinematic Wave, Level-Pool reservoir hydraulics (spillway weir + orifice / Modified Puls table), and channel diversions.
+  - `docs/guides/declarative-config.md`: Complete TOML/JSON schema, `drip-run` CLI, and automated connectors for USGS NWIS, Open-Meteo, and EPA NHDPlus REST services.
+  - `docs/guides/distributed-modeling.md`: Subbasin discretization, land-cover mosaic tiles (`land_cover_profiles()`), elevation snow bands with temperature lapsing, and indexed parameter setting (`<param>_<idx>`).
+  - `docs/guides/calibration-diagnostics.md`: Dynamically Dimensioned Search (DDS) algorithm, hydrological efficiency signatures (KGE, NSE, $r$, $\alpha$, $\beta$, PBIAS), automated error diagnosis, and synthetic design storms (`drip.design_storm`).
+  - `docs/guides/differentiable-neural.md`: Candle-based pure-Rust tensor backend, smooth surrogate operators (`smooth_gate`, `softplus`, `softmin`, `smooth_bucket_step`), and multi-gauge neural regionalization (`NeuralTrainer`).
+  - `docs/guides/ai-and-mcp.md`: Automated basin design (`drip.ai.design_model`), hydrograph diagnostics, and `drip-mcp` Model Context Protocol server.
+  - `docs/examples/paint-rock-basin.md`: Real-world karst watershed case study (NHDPlus catchments, distributed calibration, physics ensemble comparison, and neural regionalization with embedded figures).
+  - `docs/examples/hec-hms-verification.md`: Exact identity benchmarks against USACE HEC-HMS theoretical equations and 48-hour flood simulations.
+  - `docs/reference/python-api.md`: Comprehensive signatures and return dict documentation for Python classes (`Model`, `ModelConfig`, `NeuralTrainer`) and factory functions.
+  - `docs/reference/parameter-catalog.md`: Searchable tables of all HRU, Aquifer, and Reach parameters with units, bounds, and defaults.
+  - `docs/reference/cli-reference.md`: Subcommands, options, and usage examples for `drip-run`, `drip-mcp`, and `drip-cli`.
+- **Adopted Kel Markert's Writing Persona & Eliminated AI Slop**:
+  - Re-wrote and edited all documentation pages and `README.md` to remove AI fluff, marketing puffery, colon reveals, and throat-clearing.
+  - Emphasized direct, pragmatic-academic framing grounded in physical hydrology, mass balance conservation, and developer-first computational ergonomics.
+- **Verification**:
+  - Verified clean compilation with `mkdocs build --strict` (0 warnings/errors).
+  - Verified test suite pass with `pytest tests/` (42 passed).
+
+### Declarative Configuration Engine, VIC Elevation Bands & CLI Runner (`drip-run`)
+- **Added Declarative Config Module (`python/drip/config.py`)**:
+  - Implemented `build_from_config(config_or_path, base_dir=None)`: builds and parameterizes `drip.Model` instances directly from `.toml`, `.json`, or Python dictionaries. Supports presets, explicit `[physics]` stage overrides, and natural language catchment descriptions (`drip.ai.design_model`).
+  - Implemented `run_from_config(config_or_path)`: executes complete modeling workflows, including weather forcing ingestion, streamflow observation alignment, automated DDS parameter calibration, simulation execution, and artifact exporting.
+  - Implemented `load_config(source)`: parses TOML/JSON files, strings, or dicts with automatic base directory resolution for relative file paths.
+- **Added Dynamic Data Source Connectors**:
+  - *Local Tables & GIS*: Ingests subbasin and reach network geometries from CSV and GeoJSON. Automatically infers downstream reach DAG connectivity from topological nodes (`fromnode` $\to$ `tonode` $\to$ `downstream`) when `downstream` is omitted.
+  - *Wide & Long Table Discretization*: Unpacks wide `lc_*` columns in subbasins CSV/GeoJSON into land cover tiles, and joins external relational `land_covers_file` and `elevation_bands_file` tables.
+  - *Web Services*: Built-in HTTP clients for USGS NWIS daily streamflow (`waterservices.usgs.gov`), Open-Meteo daily weather archive (`archive-api.open-meteo.com`), and EPA NHDPlus REST services (`watersgeo.epa.gov`).
+  - *Design Storms*: Integrates synthetic storm hyetographs (`drip.design_storm` for SCS Type I, IA, II, III and alternating block).
+  - *Gridded NetCDF*: Ingests gridded weather data using lazy `xarray` import with automatic spatial domain averaging across latitude/longitude coordinates.
+- **Added VIC Elevation Bands & Temperature Lapsing**:
+  - Extended `create_distributed_model()` in `python/drip/__init__.py` to accept `elevation_bands` alongside `land_covers`, disaggregating subbasins into $K \times M$ HRUs with scaled areas $A_{k,m} = A_i \cdot f_{\text{lc}, k} \cdot f_{\text{band}, m}$.
+  - Added temperature lapse adjustments across elevation bands by computing $\Delta z = z_{\text{band}} - z_{\text{ref}}$ and offsetting `snow_t_thresh_c_{hru_idx}` by $+\Gamma \cdot \Delta z / 1000.0$, accurately modeling elevation-dependent rain/snow partitioning and degree-day melt using a single 1D weather forcing series.
+  - Exposed `snow_t_thresh_c` and `elevation_m` in `PyModel::set_param` in `crates/drip-py/src/lib.rs`.
+- **Added Target Reach Calibration & Output Routing**:
+  - Added optional `reach_idx: int | None = None` parameter to `drip.ai.calibrate()`, enabling multi-reach distributed models to calibrate against any interior gauge or outlet reach.
+  - Added `reach_idx` parameter support in `[observations]` and `[output]` config sections to evaluate metrics and export hydrographs for specific reach gauges.
+- **Added CLI Runner & Packaging**:
+  - Registered console script `drip-run = "drip.config:main"` in `pyproject.toml` for command-line execution (`drip-run <config.toml>`).
+  - Added `examples/paint_rock.toml` demonstrating distributed NHDPlus + Open-Meteo + USGS simulation.
+  - Added 9 integration tests in `tests/test_config.py` verifying lumped/distributed TOML/JSON parsing, GeoJSON flowlines, CSV tables, elevation bands, calibration, and CLI execution.
+- **Bug Fixes**:
+  - *Base Directory Preservation*: Fixed bug where `run_from_config` passed a raw dictionary to `build_from_config`, losing the config file's base directory context and causing relative data paths to fail.
+  - *Empty/String Reach Downstream*: Handled empty string, negative, and string values (`""`, `"-1"`, `"none"`, `"null"`) in reach downstream fields to prevent PyO3 integer conversion panics.
+  - *Parameter Whitelist Protection*: Added `VALID_HRU_PARAMS` filter in `create_distributed_model()` to prevent arbitrary GIS attributes (`huc_12`, `lc_*`, `comid`) from causing spurious `KeyError: Unknown parameter name` failures.
+- **Added Pre-Canned Model Presets (`ModelPreset`)**:
+  - Implemented `ModelPreset` enum in `crates/drip-core/src/config.rs` and `drip-py` for 6 canonical architectures: `hec_hms`, `vic`, `wrf_hydro`, `swat`, `topmodel`, and `hbv`.
+  - Added `ModelConfig::from_preset()` and `DripModel::from_preset()` configuring physics stages, literature-standard soil layer profiles (Noah-MP 4-layer `[0.1, 0.3, 0.6, 1.0]`m, VIC 3-layer `[0.1, 0.3, 1.5]`m, SWAT 4-layer `[0.05, 0.25, 0.7, 1.0]`m), and standard parameter defaults.
+  - Added `drip.presets()` Python discovery dictionary providing model descriptions, default timesteps, and recommended calibration parameter bounds.
+  - Added CLI `--preset` support in `crates/drip-cli/src/main.rs` for `drip init-config` and `drip run`.
+- **Added Specific Model Physics Formulations**:
+  - `InfiltrationOption::NoahMpSchaake`: NCAR WRF-Hydro / NOAA NWM Schaake (1996) infiltration runoff partitioning ($I_{\max} = D(1 - e^{-k_{\text{dt}} \Delta t})$, $Q = P^2 / (P + I_{\max})$) using `noah_refkdt`.
+  - `InfiltrationOption::SwatCurveNumber`: Continuous soil-water retention $S(SW)$ scaling with root-zone water content relative to field capacity and porosity.
+  - `InfiltrationOption::TopmodelSaturation`: Saturation-excess overland flow across dynamic saturated contributing area $A_c = \min(1, \exp(-S_{\text{def}}/m))$.
+  - `InfiltrationOption::HbvBeta`: Non-linear soil routine partitioning excess rainfall via $\Delta Q = P \cdot (SM / FC)^\beta$.
+  - `PercolationOption::SwatStorageRouting`: SWAT travel-time unsaturated layer percolation ($\text{perc}_i = (SW_i - FC_i)(1 - \exp(-\Delta t / TT_i))$).
+  - `TransformOption::SwatSurfaceLag`: SWAT overland routing storage delay ($Q = (Q_{\text{in}} + S_{\text{prev}})(1 - \exp(-\text{surlag} \cdot \Delta t / T_c))$).
+
+### Sub-Grid Land Cover Heterogeneity & Mosaic Tiles
+- **Added Land Cover Representation to `HruParams`**:
+  - Added `root_fractions: Vec<f64>` and `land_cover: String` to `HruParams`.
+  - Updated `physics/et.rs` (`partition_aet`) to use layer-specific root fractions for vertical transpiration extraction instead of hardcoded depth decay.
+  - Added canonical land cover profile library in `python/drip/__init__.py` (`drip.land_cover_profiles()`) for `forest`, `grassland`, `cropland`, `urban`, `bare_soil`, and `wetland`.
+- **Added Automatic Sub-Grid Mosaic Expansion**:
+  - Extended `create_distributed_model()` to parse `land_covers` / `tiles` per subbasin, automatically expanding each tile into a distinct HRU with scaled area and land-cover physical parameters.
+  - Updated `crates/drip-core/src/engine.rs` to aggregate lateral runoff and deep percolation recharge across multiple land cover HRUs sharing a cell/reach/aquifer using area-weighted volume conservation.
+
+### Dynamic Monthly Vegetation Phenology (LAI & Albedo)
+- **Added 12-Month Phenology Parameters**:
+  - Added `monthly_lai: Vec<f64>` and `monthly_albedo: Vec<f64>` to `HruParams`.
+  - Added `month: Option<u8>` to `Forcing` and automated elapsed simulation time tracking in `DripModel`.
+  - Exposed `model.set_monthly_lai(hru_idx, values)` and `model.set_monthly_albedo(hru_idx, values)` in Python bindings.
+- **Wired Dynamic Phenology into Physics Stages**:
+  - `physics/canopy.rs`: Scaled maximum canopy storage capacity dynamically with current month LAI ($S_{\max}(m) \propto LAI(m)$), releasing senescent foliage water as throughfall without violating conservation.
+  - `physics/et.rs`: Used $(1 - \alpha(m))$ in Priestley-Taylor and Penman-Monteith for net solar radiation absorption, and Beer-Lambert canopy extinction ($f_{\text{veg}} = 1 - e^{-0.5 \cdot LAI}$) for partitioning active transpiration vs topsoil evaporation.
+
+### HEC-HMS Full Replication, Verification & Bug Fixes
+- **Added HEC-HMS Components**:
+  - `TransformOption::ScsUnitHydrograph`: Standard NRCS 484 dimensionless curvilinear hydrograph convolution.
+  - `TransformOption::ClarkUnitHydrograph`: Dimensionless time-area translation + linear reservoir attenuation.
+  - `InfiltrationOption::InitialConstant`: Initial abstraction capacity + steady-state loss rate.
+  - `RoutingOption::Muskingum`: Classical constant-parameter routing ($K, X$).
+  - `RoutingOption::LevelPoolReservoir`: Coupled broad-crested spillway weir + orifice, and Modified Puls storage table routing.
+  - Directly connected impervious area (`impervious_fraction`).
+  - Reach flow diversions (`diversion_threshold_m3_s`, `diversion_fraction`, `diversion_max_m3_s`) with DAG level-set cycle validation.
+  - Synthetic design storm generator (`drip.design_storm`) for SCS 24-hr Type I, IA, II, III and alternating block.
+- **Fixed Continuous SCS Curve Number Accounting**:
+  - Added `event_precip_mm` to `HruState` so Curve Number tracks cumulative storm rainfall $P_{\text{cum}}$, computing incremental excess $\Delta Q = Q(P_{\text{cum}}) - Q(P_{\text{cum, prev}})$ matching HEC-HMS continuous storm loss.
+- **Fixed Hydrograph Tail Discrepancy & Reach Initial Conditions**:
+  - Identified that continuous soil percolation with `groundwater="passive"` discharged baseflow into reaches during flood events, whereas HEC-HMS event mode assumes `Baseflow: None`. Aligned test setup using `groundwater="linear_reservoir"` with `baseflow_k=0.0`.
+  - Added `initial_reach_flow_m3_s` and `initial_reach_storage_m3` parameters to `set_param`, allowing event reaches to initialize with zero antecedent flow ($Q_0 = 0, S_0 = 0$).
+  - Result: Perfect match between `drip` and HEC-HMS ($R^2 = 1.000000$, $\text{NSE} = 0.999995$, $\text{KGE} = 0.999292$, tail difference $0.000\text{ m}^3/\text{s}$). Verified in `tests/test_hms_verification.py` and `examples/verify_hms_replication.py`.
+- **Added Automated 1 km Data Acquisition (`examples/setup_utah_basin_1km.py`)**:
+  - Ingests USGS 3DEP 1 km DEM across Lat [39.75, 40.75], Lon [-112.25, -110.85].
+  - Rasterizes 90 EPA NHDPlus HUC-12 catchment boundaries into a 7,258 active 1 km cell mask.
+  - Downloads 6 water years (WY 2019–2024, 2,192 daily timesteps) of GridMET NetCDF forcings (`precip_mm`, `temp_c`, `solar_rad`, `vapor_press`, `wind_speed`) and bilinearly interpolates to 1 km.
+  - Ingests daily USGS NWIS observations for natural-flow headwater gauges: Upper Provo (10154200), American Fork (10164500), Hobble Creek (10153100), and Spanish Fork (10150500).
+- **Added Multi-Gauge Gridded Simulation & Calibration (`examples/calibrate_utah_basin_vic_1km.py`)**:
+  - Implemented 1 km 2D VIC simulation with spatial infiltration $b$-grid and Clark unit hydrograph overland routing.
+  - Calibrated against USGS streamflow observations across WY 2020–2024.
+  - Generates 2D spatial maps of DEM, WY 2023 peak SWE, mean annual ET, and root-zone soil moisture (`examples/utah_basin_vic_1km_results.png`).
+- **Added SNOTEL Snow Component Verification (`examples/verify_snotel_swe.py`)**:
+  - Ingests daily SWE observations from 6 NRCS SNOTEL stations across the Wasatch and Uinta Mountains.
+  - Evaluates simulated 1 km SWE against observations, confirming Pearson $r = 0.88\text{–}0.985$ and NSE up to $0.931$ (`examples/utah_snotel_swe_comparison.png`).
+- **Fixed Meteorological Double-Lapsing**:
+  - Removed redundant manual $-6.2^\circ\text{C/km}$ temperature lapse rate from GridMET downscaling, eliminating a 50+ day premature-melt delay.
+- **Fixed HUC-12 Drainage Catchment Mappings**:
+  - Re-mapped American Fork (`1602020108*`) and Bench Creek (`160202030202`) to match published USGS drainage areas to within 5–7%.
+- **Fixed Rectangular Urban Land-Cover Artifact**:
+  - Removed hardcoded coordinate bounding box for Provo/Orem urban corridor in `setup_utah_basin_1km.py`, restoring continuous elevation-based land-cover gradients on ET and soil moisture maps.
+- **Added Physical Water Management Rules**:
+  - Parameterized Pacificorp Upper Powerplant flume diversion on American Fork (`diversion_threshold_m3_s_2 = 0.20`, `diversion_fraction_2 = 0.35`), improving full 5-year KGE to $0.892$ ($r = 0.901$).
+  - Parameterized Spanish Fork diversion and accounted for Strawberry Valley Project / CUP transbasin summer irrigation deliveries.
+
+### Gridded Multi-Reach Routing & Fast Calibration Mode
+- **Updated `crates/drip-py/src/lib.rs` and `python/drip/__init__.py`**:
+  - Added multi-reach DAG support to `create_grid_model()` via `cell_to_reach`, `downstream_reaches`, `reach_lengths_m`, `reach_widths_m`, and `reach_slopes`.
+  - Added `return_grids: bool = True` option to `Model.run()` to skip assembling heavy 3D output arrays (`[T, ny, nx]`) during high-iteration calibration loops.
+  - Always emit `reach_streamflow_m3_s` (`[T, N_reach]`) in gridded models when reaches are defined.
+- **Updated `python/drip/config.py`**:
+  - Extended NetCDF forcing loader to extract full VIC variables (`solar_rad`, `vapor_press`, `wind_speed`, `pet`, `months`).
+  - Fixed ndarray boolean ambiguity bug in `_load_grid()` (`if grid is None:`).
+  - Supported list-of-dicts in `reaches_file` and `subbasins_file`.
+
+### Core Physics & Differentiable Neural Engine
+- Added 18 unit tests in `crates/drip-core` verifying strict mass conservation across all hydrological stages.
+- Added pure Rust Candle autograd neural trainer (`NeuralTrainer`) for parameter regionalization on subbasin attributes (`examples/neural_paint_rock.py`).
+- Added declarative TOML configuration runner (`drip-run`).
