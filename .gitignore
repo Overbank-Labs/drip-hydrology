@@ -17,6 +17,15 @@ build/
 wheels/
 .ruff_cache/
 
+# Docs
+site/
+
+# Data binaries
+examples/data/*.nc
+examples/data/*.npy
+examples/data/*.csv
+examples/*.png
+
 # IDE / OS
 .DS_Store
 .idea/

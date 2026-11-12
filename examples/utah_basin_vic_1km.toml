@@ -1,0 +1,54 @@
+# Declarative 2D Gridded VIC Hydrology Model Configuration for Utah, Provo & Spanish Fork Basin
+# Simulates 1 km grid (111 x 120, 7,258 active cells) across WY 2019-2024 with GridMET NetCDF forcings.
+
+preset = "vic"
+
+[physics]
+dt_seconds = 86400.0
+snow = "temp_index"
+transform = "clark_unit_hydrograph"
+routing = "muskingum"
+
+[domain]
+type = "grid"
+shape = [111, 120]
+dx_m = 1000.0
+dy_m = 1000.0
+mask_file = "data/mask.npy"
+elevation_file = "data/elevation_m.npy"
+slope_file = "data/slope.npy"
+flow_dir_file = "data/flow_dir.npy"
+land_cover_file = "data/land_cover.npy"
+cell_to_reach_file = "data/cell_to_reach.npy"
+reaches_file = "data/utah_basin_reaches.json"
+
+[params]
+canopy_max_storage_mm = 2.96
+snow_t_thresh_c = 1.01
+snow_melt_factor_mm_c_d = 2.41
+tc_hours = 6.0
+clark_r_hours = 12.0
+arno_d1 = 12.57
+arno_d2 = 0.66
+arno_d4 = 2.50
+linear_interflow_k = 0.031
+baseflow_k = 0.020
+diversion_threshold_m3_s_4 = 4.0
+diversion_fraction_4 = 0.53
+
+[forcings]
+source = "netcdf"
+path = "data/utah_basin_gridmet_1km_wy2019_2024.nc"
+spatial = true
+
+[observations]
+source = "csv"
+path = "data/utah_basin_usgs_obs.csv"
+flow_column = "upper_provo_10154200"
+date_column = "date"
+reach_idx = 0
+
+[output]
+reach_idx = 0
+streamflow_csv = "data/utah_basin_1km_provo_streamflow.csv"
+params_json = "data/utah_basin_vic_calibrated_params.json"

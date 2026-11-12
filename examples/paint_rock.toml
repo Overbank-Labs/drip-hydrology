@@ -1,0 +1,53 @@
+# drip model configuration for Paint Rock River Basin (USGS 03574500)
+# Demonstrates dynamic distributed model creation from EPA NHDPlus hydrography,
+# Open-Meteo weather forcings, and USGS streamflow observations.
+
+# --- 1. Physics Formulations ---
+preset = "vic"
+
+[physics]
+groundwater = "karst_dual_porosity"
+stream_aquifer = "riverbed_conductance"
+routing = "muskingum_cunge"
+dt_seconds = 86400.0
+
+# --- 2. Basin Domain & Topology ---
+[domain]
+subbasins_file = "paint_rock_nhd_subbasins.geojson"
+reaches_file = "paint_rock_nhd_flowlines.geojson"
+
+# --- 3. Calibrated Physical Parameters ---
+[params]
+initial_gw_storage_mm = 0.08
+canopy_max_storage_mm = 11.90
+vic_b_infilt = 0.265
+arno_d1 = 0.63
+arno_d2 = 0.94
+baseflow_k = 0.080
+karst_conduit_k = 0.593
+karst_exchange_k = 0.349
+linear_interflow_k = 0.148
+bed_conductance_m2_s = 0.0023
+manning_n = 0.035
+
+# --- 4. Weather Forcings ---
+[forcings]
+source = "openmeteo"
+lat = 34.624
+lon = -86.306
+start_date = "2023-01-01"
+end_date = "2023-06-30"
+timezone = "America/Chicago"
+
+# --- 5. USGS NWIS Streamflow Observations ---
+[observations]
+source = "usgs"
+site_id = "03574500"
+reach_idx = 9
+start_date = "2023-01-01"
+end_date = "2023-06-30"
+
+# --- 6. Simulation Outputs ---
+[output]
+reach_idx = 9
+streamflow_csv = "paint_rock_streamflow_output.csv"
