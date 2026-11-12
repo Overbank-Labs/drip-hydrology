@@ -1,8 +1,8 @@
 # drip 💧
 
-> Fast, modular, physically-based hydrology playground in Rust with first-class Python bindings and AI assistance.
+Modular, physically-based hydrology engine in Rust with Python bindings.
 
-`drip` lets you mix and match hydrological process formulations (snowpack, canopy, infiltration, vadose percolation, groundwater aquifers, and river network routing) per basin or hydrologic response unit (HRU). It is built for speed in Rust, verifies domain mass conservation to machine precision, and exposes zero-copy NumPy bindings for notebooks and calibration workflows.
+`drip` provides a modular framework for mixing and matching hydrological process formulations (snowpack energy balance, canopy interception, infiltration, vadose percolation, groundwater aquifers, and river network routing) across any watershed topology. Built in Rust for thread safety and strict mass conservation ($\Delta S = P - \text{ET} - Q_{\text{out}} \pm \epsilon$), it exposes zero-copy NumPy bindings for notebooks and calibration loops.
 
 ---
 
@@ -89,19 +89,94 @@ print("Diagnostic notes:", eval_results["diagnostic_notes"])
 
 ---
 
-## CLI Usage
+## Config-Driven Modeling & CLI
 
-The `drip` command-line utility provides operational execution and schema discovery:
+Modelers can run and calibrate distributed or lumped models directly from declarative TOML or JSON configs without writing Python scripts:
+
+```bash
+# Run simulation or calibration from a config file
+drip-run examples/paint_rock.toml
+```
+
+### Python Config API
+
+```python
+import drip
+
+# 1. Build a Model directly from a config file or dict
+model = drip.build_from_config("examples/paint_rock.toml")
+
+# 2. Or execute an end-to-end run/calibration workflow
+output = drip.run_from_config("examples/paint_rock.toml")
+results = output["results"]
+print("Outlet Streamflow:", results["streamflow_m3_s"])
+```
+
+### Sample TOML Config
+
+```toml
+preset = "vic"
+
+[physics]
+groundwater = "karst_dual_porosity"
+stream_aquifer = "riverbed_conductance"
+routing = "muskingum_cunge"
+
+[domain]
+subbasins_file = "subbasins.geojson" # or .csv, or source = "nhdplus"
+reaches_file = "flowlines.geojson"
+
+[params]
+vic_b_infilt = 0.265
+canopy_max_storage_mm = 11.9
+
+[forcings]
+source = "openmeteo" # "csv" | "netcdf" | "openmeteo" | "design_storm"
+lat = 34.624
+lon = -86.306
+start_date = "2023-01-01"
+end_date = "2023-06-30"
+
+[observations]
+source = "usgs" # "usgs" | "csv"
+site_id = "03574500"
+reach_idx = 9
+start_date = "2023-01-01"
+end_date = "2023-06-30"
+
+[output]
+streamflow_csv = "output.csv"
+```
+
+---
+
+## Command-Line Usage
+
+The `drip` / `drip-run` command-line utility provides operational execution and schema discovery:
 
 ```bash
 # Print complete model catalog and parameter metadata as JSON
-cargo run -p drip-cli -- schema
+drip --schema
 
-# Generate default configuration TOML
-cargo run -p drip-cli -- init-config drip_config.toml
+# Run basin simulation, calibration, or distributed modeling from configuration
+drip examples/paint_rock.toml
+```
 
-# Run basin simulation from CSV forcings
-cargo run -p drip-cli -- run --config drip_config.toml --forcings forcings.csv --output streamflow.csv --threads 8
+---
+
+## Documentation
+
+Full documentation with interactive diagrams, mathematical reference, case studies, and Python API reference is built with Material for MkDocs:
+
+```bash
+# Install doc dependencies
+pip install ".[docs]"
+
+# Serve live documentation locally
+mkdocs serve
+
+# Or build static HTML
+mkdocs build
 ```
 
 ---

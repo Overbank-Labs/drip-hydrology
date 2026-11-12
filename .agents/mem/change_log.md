@@ -6,6 +6,52 @@ All structural modifications, feature additions, and bug fixes must be recorded 
 
 ## [Unreleased / Recent Updates]
 
+### Stabilization, Architecture Parity & Single-Surface Consolidation
+- **Consolidated Single Canonical CLI & Python Surface**:
+  - Deleted `crates/drip-cli` from Cargo workspace.
+  - Added `--schema` (`-s`) and `--help` (`-h`) CLI flags to `drip-run` (`python/drip/config.py`).
+  - Registered `drip = "drip.config:main"` console script in `pyproject.toml` as an alias alongside `drip-run`.
+  - Moved `scipy>=1.10` from core `dependencies` to `[project.optional-dependencies] geo`.
+  - Added helpful error hints when running configs with gitignored datasets (e.g. `examples/utah_basin_vic_1km.toml`).
+- **Unified Macro-Driven Parameter Registry**:
+  - Implemented `for_each_hru_f64_param!`, `for_each_hru_bool_param!`, `for_each_hru_vec_param!`, `for_each_aquifer_param!`, `for_each_reach_f64_param!`, and `for_each_reach_vec_param!` in `crates/drip-core/src/schema.rs`.
+  - Generated `set_scalar_param`, `get_scalar_param`, and `set_vec_param` methods on `HruParams`, `AquiferParams`, and `ReachParams`, eliminating manual match synchronization.
+  - Pruned 6 dead unread fields (`land_cover`, `soil_van_genuchten_alpha`, `root_dist_par`, `z_layered_m`, `open_water_fraction`, `surface_water_abstraction_fraction`) and removed uncalled `wet_roots_fraction`.
+  - Retained `elevation_m` metadata on `HruParams`.
+  - Exposed `set_array_param` on `Model` for multi-layer soils, root fractions, and reservoir tables.
+  - Exposed `valid_hru_params()` in PyO3 (`_drip`), dynamically populating `python/drip.VALID_HRU_PARAMS`.
+  - Fixed `topmodel` calibration KeyError by adding `topmodel_m`, `topmodel_ln_te`, and `topmodel_ti_mean` to parameter registry and preset catalog.
+- **Initial State Snapshots & Reset Fix**:
+  - Added `initial_hrus_state`, `initial_aquifer_state`, and `initial_reach_state` fields to `DripModel`.
+  - Updated `reset()` to restore the initial state snapshot and reset `elapsed_seconds = 0.0`, preserving custom 4-layer soil profiles and zero antecedent conditions across calibration iterations.
+- **Bounded Differentiable Surrogate Engine (`δ-drip`)**:
+  - Added strict validation `DiffDripModel::validate_config`, failing fast on unsupported active process stages.
+  - Removed arbitrary `* 0.98` / `* 0.99` reach loss multipliers, enforcing mass-conserving reach routing: $Q_{\text{out}} = w_{\text{in}} I_t + (1 - w_{\text{in}}) Q_{t-1}$.
+  - Wired `reach_lengths_m` and `reach_slopes` tensors into dynamic reach routing weighting.
+  - Wired all 8 parameter columns cleanly: `canopy_max_storage_mm`, `infil_param`, `perc_rate`, `baseflow_rate`, `gw_k_matrix`, `gw_k_conduit`, `karst_exchange_k`, `routing_k`.
+  - Replaced upper `.clamp()` storage truncations with smooth overflow spills.
+  - Exposed `DIFF_PARAM_NAMES` and `trainer.parameter_names`.
+- **Open-Boundary Mass Accounting & Conservation Fixes**:
+  - Expanded `MassBalanceReport`, `StepOutput`, and `SimulationOutput` with `external_inflow_m3`, `diversion_outflow_m3`, and `deep_leakage_m3` fields while preserving `mass_balance_error_m3` and `cumulative_balance_error_m3`.
+  - Fixed Wflow paddy irrigation: deducted paddy ET from `paddy_depth_mm`, accounted for it under domain ET, and resolved `(1 + eff)` double-injection into ponding and infiltration.
+  - Booked Wflow irrigation and return flows to `external_inflow_m3`, and SBM `max_leakage_mm_d` to `deep_leakage_m3`.
+  - Fixed multi-edge lateral Darcy flow limiter: scaled outgoing fluxes proportionally by donor capacity before updating cell storage.
+  - Validated that `hru_to_reach` weights sum to 1.0 per HRU.
+- **Multi-Worker Parallel Calibration & Zero-Copy Improvements**:
+  - Removed unused `rayon` dependency from `drip-core` Cargo.toml.
+  - Read strided NumPy forcing arrays directly per step in PyO3 inside `py.allow_threads` without allocating full `Vec<Vec<Forcing>>` upfront.
+  - Plumbed `return_grids` into `DripModel::run_with_options` to skip allocating and cloning 7 HRU spatial vectors when `return_grids=False`.
+  - Added `Model.clone()` method in PyO3.
+  - Forwarded `vapor_press`, `wind_speed`, `pet`, and `months` in `drip.ai.calibrate` and `drip.config.run_from_config`.
+  - Added `workers: int = 1` parallel multi-candidate evaluation in `drip.ai.calibrate` using `ThreadPoolExecutor`.
+- **MCP Server & AI Improvements**:
+  - Upgraded `python/drip/mcp.py` to support `drip_run_workflow` executing full declarative workflows directly.
+  - Enhanced `drip.ai.design_model` with `transform` and `wflow_sbm` awareness.
+- **Hygiene & CI**:
+  - Deleted stray screenshot in `examples/`.
+  - Consolidated canonical documentation figures into `docs/assets/` and gitignored generated `examples/*.png`.
+  - Added `.github/workflows/ci.yml` running Rust tests, maturin develop, pytest, and `mkdocs build --strict`.
+
 ### Deltares Wflow.jl Land Hydrology SBM Suite & Preset (`wflow_sbm` / `wflow`)
 - **Added Dedicated Wflow SBM Physics Module (`crates/drip-core/src/physics/wflow.rs`)**:
   - Implemented `step_gash_canopy`: Gash (1979) analytical interception with saturation threshold $P' = -\frac{\bar{R} S}{\bar{E}_w} \ln[1 - \frac{\bar{E}_w}{\bar{R}} (1 - p - p_t)^{-1}]$, wetting-up phase, wet canopy evaporation, throughfall, and LAI climatology ($S_{\text{leaf,max}} = S_{\text{leaf}} \cdot \text{LAI}$, $S_{\text{canopy,max}} = S_{\text{leaf,max}} + S_{\text{wood,max}}$, $p = \exp(-k \cdot \text{LAI})$). Strict mass conservation.

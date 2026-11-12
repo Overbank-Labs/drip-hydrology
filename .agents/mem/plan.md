@@ -76,6 +76,17 @@
   - Implemented water demand and irrigation: non-irrigation gross/net demand with return flow ($f_{\text{return}} = 1 - d_{\text{net}} / d_{\text{gross}}$), non-paddy irrigation (depletion below $h_3$), and paddy irrigation ($h_{\text{min}}, h_{\text{opt}}, h_{\text{max}}$).
   - Registered `ModelPreset::WflowSbm` (with alias `"wflow"` / `"wflow_sbm"`), standard 4-layer soil column (`[0.05, 0.05, 0.30, 0.80]` m), and calibration parameter catalog.
   - Verified with strict mass conservation ($\epsilon < 10^{-4}\text{ m}^3$) across all unit and integration tests.
+- [x] **Stabilization, Architectural Parity & Single-Surface Consolidation**:
+  - Unified parameter registry driven by declarative macros across Rust (`types.rs`, `schema.rs`), PyO3 (`crates/drip-py/src/lib.rs`), and Python (`python/drip/__init__.py`).
+  - Pruned dead fields from `HruParams` while retaining `elevation_m` metadata; added `set_array_param` for vector parameters.
+  - Snapshotted initial model conditions in `DripModel`, restoring them alongside `elapsed_seconds = 0.0` on `reset()`.
+  - Bounded differentiable surrogate (`δ-drip`): strict validation failing fast on unsupported stages, removed the `* 0.98` reach attenuation to enforce mass-conserving routing ($w_{\text{in}} + w_{\text{prev}} = 1.0$), wired all 8 parameter slots (`DIFF_PARAM_NAMES`), and replaced upper storage `.clamp()` truncation with smooth overflow spills.
+  - Open-boundary mass audit: explicitly tracked external inflows, out-of-basin reach diversions, and deep aquifer leakage in `StepOutput` and `SimulationOutput`; fixed Wflow paddy ET/double-injection, SBM leakage accounting, non-irrigation return flow, and star Darcy multi-edge flow limiter.
+  - Retired `crates/drip-cli` from Cargo workspace, making Python + `drip-run` the sole user surface; added `--schema` / `--help` CLI options and registered `drip` console script alias.
+  - Moved `scipy` out of core dependencies into `[project.optional-dependencies] geo`.
+  - Upgraded `drip-mcp` server to support `drip_run_workflow` declarative pipeline execution with unit test coverage.
+  - Supported multi-worker parallel calibration via `workers: int` in `drip.ai.calibrate` using `ThreadPoolExecutor` and zero-overhead `model.clone()`.
+  - Added fast offline GitHub Actions CI workflow (`.github/workflows/ci.yml`).
 
 ---
 

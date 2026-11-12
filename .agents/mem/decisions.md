@@ -269,3 +269,45 @@ This file records the rationale behind key engineering and hydrological modeling
 - **Rationale**:
   - Delineating basins from raw elevation rasters requires downloading multi-gigabyte DEMs, pit filling, and manual pour point snapping.
   - The NHDPlus REST API returns the official federal hydrography geometries in seconds with zero GIS software dependencies, providing exact catchment areas ($994.4\text{ km}^2$) and channel slopes that improve Muskingum-Cunge routing correlation from $0.683$ to $0.741$.
+
+---
+
+## 35. Single Canonical User Surface & Retirement of `crates/drip-cli`
+- **Decision**: Delete `crates/drip-cli` from the Cargo workspace and establish Python (`drip` + `drip-run`) as the single canonical user-facing contract. Expose `--schema` / `--help` CLI options and register `drip` as a direct console alias alongside `drip-run`.
+- **Rationale**:
+  - `crates/drip-cli` maintained an incompatible flat TOML parser, executed only a toy single-HRU loop, omitted presets like `wflow_sbm`, and duplicated `drip.schema()`. Consolidating around Python's declarative config runner avoids schema fragmentation while keeping execution powered by compiled Rust underneath.
+
+---
+
+## 36. Explicit Scoping of Differentiable Engine (`δ-drip`) as Bounded Surrogate
+- **Decision**: Formally scope `crates/drip-core/src/diff/` as a bounded differentiable surrogate (`δ-drip`), fail fast (`Err` / `ValueError`) on unsupported configurations, enforce mass-conserving routing ($w_{\text{in}} + w_{\text{prev}} = 1.0$), wire all 8 parameter slots (`DIFF_PARAM_NAMES`), and spill storage overflow smoothly instead of truncating state tensors with `.clamp()`.
+- **Rationale**:
+  - Full analytical differentiability across all 12 stages, 4-layer soils, and D8 kinematic cascades in Candle would require thousands of lines of complex tensor logic. Scoping `δ-drip` as a clean, bounded surrogate prevents silent physical approximation bugs while delivering exact autograd gradients for neural parameter estimation.
+
+---
+
+## 37. Macro-Driven Parameter Registry over Struct Decomposition
+- **Decision**: Keep `HruParams` flat, prune dead unread fields (`land_cover`, `soil_van_genuchten_alpha`, `root_dist_par`, `z_layered_m`, `open_water_fraction`, `surface_water_abstraction_fraction`) while retaining `elevation_m` metadata, and drive all scalar getters, setters, grid/array setters, `schema()`, and Python's `VALID_HRU_PARAMS` from declarative macros (`for_each_hru_f64_param!`). Expose `set_array_param` for vector parameters.
+- **Rationale**:
+  - Eliminates 5-way manual synchronization drift across `types.rs`, `schema.rs`, `crates/drip-py/src/lib.rs`, and `python/drip/__init__.py`. Fixes missing parameter bugs (such as `topmodel_m` crashing during calibration) permanently in a single compile-time source of truth.
+
+---
+
+## 38. Initial State Snapshot & Safe State Restoration on `reset()`
+- **Decision**: Snapshot initial states (`initial_hrus_state`, `initial_aquifer_state`, `initial_reach_state`) in `DripModel` upon construction or when setting `initial_*` parameters, and restore the snapshot alongside `elapsed_seconds = 0.0` when calling `model.reset()`.
+- **Rationale**:
+  - Previously, `reset()` overwritten states with hardcoded 3-layer `Default::default()`, clobbering 4-layer soil columns (Wflow, Noah-MP, SWAT), destroying HEC-HMS zero antecedent storages, and leaking elapsed simulation time across calibration iterations.
+
+---
+
+## 39. Explicit Open-Boundary Water Accounting & Conservation Bug Fixes
+- **Decision**: Maintain domain mass continuity against $\Delta S = (P + Q_{\text{in,ext}}) - (\text{ET} + Q_{\text{outlet}} + Q_{\text{diversion}} + Q_{\text{leakage}})$, add explicit open-boundary flux outputs, credit Wflow irrigation/return flow under `external_inflow_m3`, credit deep saturated leakage under `deep_leakage_m3`, and scale multi-edge lateral Darcy discharges proportionally before updating cell storage.
+- **Rationale**:
+  - Treating managed irrigation or deep leakage as closed internal processes breaks mass balance or requires hiding water in precipitation/outlet terms. Explicit accounting preserves strict mass balance auditing ($\epsilon < 10^{-4}\text{ m}^3$) while accurately reflecting managed hydrologic systems.
+
+---
+
+## 40. Outer-Loop Calibration Parallelism via `Model.clone()` and `ThreadPoolExecutor`
+- **Decision**: Implement candidate evaluation concurrency at the DDS calibration level using `concurrent.futures.ThreadPoolExecutor(max_workers=workers)` with cloned `Model` instances, rather than adding intra-timestep `rayon` thread synchronization across HRU loops. Move `scipy` to optional `geo` dependencies.
+- **Rationale**:
+  - Because `Model.run()` releases Python's GIL, evaluating independent candidate parameter vectors across threads achieves linear CPU scaling across cores without thread locking overhead or complex level-set synchronization in Rust. Removing unused `rayon` streamlines binary size and compilation time.

@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    name: Test & Build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install maturin pytest xarray pandas "mkdocs-material>=9.5" "mkdocstrings[python]>=0.24" "pymdown-extensions>=10.7"
+
+      - name: Run Rust unit and integration tests
+        run: |
+          cargo test --workspace --verbose
+
+      - name: Build and install Python bindings
+        run: |
+          maturin develop
+
+      - name: Run Python test suite
+        run: |
+          pytest -v
+
+      - name: Build documentation (strict mode)
+        run: |
+          mkdocs build --strict
