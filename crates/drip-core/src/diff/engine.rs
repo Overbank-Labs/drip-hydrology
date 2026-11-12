@@ -1,13 +1,29 @@
-use candle_core::{Device, Result, Tensor};
+use candle_core::{Device, Error as CandleError, Result, Tensor};
 
 use super::smooth::{smooth_bucket_step, smooth_gate, softmin, softplus};
 use crate::config::{
-    BaseflowOption, CanopyOption, GroundwaterOption, InfiltrationOption, ModelConfig,
-    PercolationOption, RoutingOption, SnowOption,
+    BaseflowOption, CanopyOption, GroundwaterOption, InfiltrationOption, LateralGwOption,
+    ModelConfig, PercolationOption, RoutingOption, SnowOption, StreamAquiferOption,
+    TransformOption,
 };
 use crate::network::ReachNetwork;
 
-/// Differentiable distributed hydrological model executing on Candle tensors.
+/// Canonical 8-column parameter names expected by `DiffDripModel` (`δ-drip`).
+pub const DIFF_PARAM_NAMES: [&str; 8] = [
+    "canopy_max_storage_mm",
+    "infil_param",
+    "perc_rate",
+    "baseflow_rate",
+    "gw_k_matrix",
+    "gw_k_conduit",
+    "karst_exchange_k",
+    "routing_k",
+];
+
+/// Bounded differentiable hydrological surrogate (`δ-drip`) executing on Candle tensors.
+///
+/// Note: Rain/snow partitioning and PET demand use smooth temperature gates (`smooth_gate`
+/// and `softplus`) across all `rain_snow` and `et` configurations so gradients remain finite.
 pub struct DiffDripModel {
     pub config: ModelConfig,
     pub network: ReachNetwork,
@@ -19,6 +35,104 @@ pub struct DiffDripModel {
 }
 
 impl DiffDripModel {
+    /// Validate that `config` and `network` use only stages supported by the `δ-drip` surrogate.
+    pub fn validate_config(config: &ModelConfig, network: &ReachNetwork) -> Result<()> {
+        if network.overland_downstream.is_some() {
+            return Err(CandleError::Msg(
+                "DiffDripModel does not support D8 overland routing cascades".to_string(),
+            ));
+        }
+        match config.canopy {
+            CanopyOption::Bucket | CanopyOption::Rutter => {}
+            other => {
+                return Err(CandleError::Msg(format!(
+                    "Unsupported canopy option in DiffDripModel: {other:?}"
+                )))
+            }
+        }
+        match config.snow {
+            SnowOption::TempIndex | SnowOption::TempIndexRad => {}
+            other => {
+                return Err(CandleError::Msg(format!(
+                    "Unsupported snow option in DiffDripModel: {other:?}"
+                )))
+            }
+        }
+        match config.infiltration {
+            InfiltrationOption::VicVariableInfiltration
+            | InfiltrationOption::GreenAmpt
+            | InfiltrationOption::CurveNumber => {}
+            other => {
+                return Err(CandleError::Msg(format!(
+                    "Unsupported infiltration option in DiffDripModel: {other:?}"
+                )))
+            }
+        }
+        match config.percolation {
+            PercolationOption::BrooksCorey
+            | PercolationOption::VanGenuchten
+            | PercolationOption::LinearBucket => {}
+            other => {
+                return Err(CandleError::Msg(format!(
+                    "Unsupported percolation option in DiffDripModel: {other:?}"
+                )))
+            }
+        }
+        match config.baseflow {
+            BaseflowOption::Arno
+            | BaseflowOption::Topmodel
+            | BaseflowOption::LinearReservoir
+            | BaseflowOption::PowerLaw => {}
+            other => {
+                return Err(CandleError::Msg(format!(
+                    "Unsupported baseflow option in DiffDripModel: {other:?}"
+                )))
+            }
+        }
+        if config.transform != TransformOption::Passthrough {
+            return Err(CandleError::Msg(format!(
+                "Unsupported transform option in DiffDripModel: {:?} (expected Passthrough)",
+                config.transform
+            )));
+        }
+        match config.groundwater {
+            GroundwaterOption::KarstDualPorosity
+            | GroundwaterOption::UnconfinedWaterTable
+            | GroundwaterOption::LinearReservoir
+            | GroundwaterOption::NonlinearPowerLaw
+            | GroundwaterOption::Passive => {}
+            other => {
+                return Err(CandleError::Msg(format!(
+                    "Unsupported groundwater option in DiffDripModel: {other:?}"
+                )))
+            }
+        }
+        if config.lateral_gw != LateralGwOption::Isolated {
+            return Err(CandleError::Msg(format!(
+                "Unsupported lateral_gw option in DiffDripModel: {:?} (expected Isolated)",
+                config.lateral_gw
+            )));
+        }
+        if config.stream_aquifer != StreamAquiferOption::OneWayGaining {
+            return Err(CandleError::Msg(format!(
+                "Unsupported stream_aquifer option in DiffDripModel: {:?} (expected OneWayGaining)",
+                config.stream_aquifer
+            )));
+        }
+        match config.routing {
+            RoutingOption::MuskingumCunge
+            | RoutingOption::KinematicWave
+            | RoutingOption::ImpulseResponse
+            | RoutingOption::LumpedLag => {}
+            other => {
+                return Err(CandleError::Msg(format!(
+                    "Unsupported routing option in DiffDripModel: {other:?}"
+                )))
+            }
+        }
+        Ok(())
+    }
+
     pub fn new(
         config: ModelConfig,
         network: ReachNetwork,
@@ -28,6 +142,7 @@ impl DiffDripModel {
         dt_seconds: f64,
         device: &Device,
     ) -> Result<Self> {
+        Self::validate_config(&config, &network)?;
         let areas = Tensor::new(subbasin_areas_m2, device)?;
         let lengths = Tensor::new(reach_lengths_m, device)?;
         let slopes = Tensor::new(reach_slopes, device)?;
@@ -46,7 +161,7 @@ impl DiffDripModel {
     /// Forward simulation over time:
     /// - precip_mm: Tensor [T, N_hru]
     /// - temp_c: Tensor [T, N_hru]
-    /// - params: Tensor [N_hru, P]
+    /// - params: Tensor [N_hru, 8]
     /// Returns simulated reach streamflow Tensor of shape [T, N_reach] with complete autograd tape.
     pub fn forward(
         &self,
@@ -59,15 +174,15 @@ impl DiffDripModel {
         let n_reach = self.network.downstream.len();
         let dt = self.dt_seconds;
 
-        // Unpack parameter columns [N_hru]
-        let p_canopy_cap = params.narrow(1, 0, 1)?.squeeze(1)?;     // col 0
-        let p_vic_b = params.narrow(1, 1, 1)?.squeeze(1)?;          // col 1
-        let p_arno_d1 = params.narrow(1, 2, 1)?.squeeze(1)?;        // col 2
-        let _p_arno_d2 = params.narrow(1, 3, 1)?.squeeze(1)?;       // col 3
-        let p_k_matrix = params.narrow(1, 4, 1)?.squeeze(1)?;       // col 4
-        let p_k_conduit = params.narrow(1, 5, 1)?.squeeze(1)?;      // col 5
-        let _p_k_ex = params.narrow(1, 6, 1)?.squeeze(1)?;          // col 6
-        let _p_conductance = params.narrow(1, 7, 1)?.squeeze(1)?;   // col 7
+        // Unpack all 8 parameter columns [N_hru]
+        let p_canopy_cap = params.narrow(1, 0, 1)?.squeeze(1)?;    // col 0: canopy_max_storage_mm
+        let p_infil = params.narrow(1, 1, 1)?.squeeze(1)?;         // col 1: infil_param
+        let p_perc_rate = params.narrow(1, 2, 1)?.squeeze(1)?;     // col 2: perc_rate
+        let p_baseflow_rate = params.narrow(1, 3, 1)?.squeeze(1)?; // col 3: baseflow_rate
+        let p_k_matrix = params.narrow(1, 4, 1)?.squeeze(1)?;      // col 4: gw_k_matrix
+        let p_k_conduit = params.narrow(1, 5, 1)?.squeeze(1)?;     // col 5: gw_k_conduit
+        let p_k_ex = params.narrow(1, 6, 1)?.squeeze(1)?;          // col 6: karst_exchange_k
+        let p_routing_k = params.narrow(1, 7, 1)?.squeeze(1)?;     // col 7: routing_k
 
         // Initial state tensors [N_hru] (winter equilibrium conditions)
         let mut canopy_s = Tensor::zeros(n_hru, candle_core::DType::F32, &self.device)?;
@@ -96,17 +211,18 @@ impl DiffDripModel {
                     let intercepted = (&p_t * 0.85)?;
                     let total = (&canopy_s + &intercepted)?;
                     let drain_pot = softplus(&(&total - &p_canopy_cap)?, 0.5)?;
-                    let drainage = (drain_pot * 0.70)?;
-                    let new_s = (&total - &drainage)?.clamp(0.0, 100.0)?;
+                    let drainage = softmin(&(drain_pot * 0.70)?, &total, 0.5)?;
+                    let new_s = (&total - &drainage)?;
                     let total_tf = (direct_tf + drainage)?;
                     (new_s, total_tf)
                 }
+                _ => unreachable!(),
             };
 
             // Differentiable Evapotranspiration demand
             let pet = (softplus(&temp_t, 0.5)? * (0.28 * dt_frac))?;
             let canopy_evap = softmin(&pet, &canopy_s_accum, 0.5)?;
-            canopy_s = (&canopy_s_accum - &canopy_evap)?.clamp(0.0, 100.0)?;
+            canopy_s = (&canopy_s_accum - &canopy_evap)?;
             let pet_rem = (&pet - &canopy_evap)?;
 
             // 2. Differentiable Snow Accumulation & Melt
@@ -122,13 +238,14 @@ impl DiffDripModel {
                     let k_t = 3.5 * dt_frac;
                     (softplus(&temp_diff, 0.8)? * k_t)?
                 }
-                SnowOption::TempIndexRad | SnowOption::EnergyBalance2Layer => {
+                SnowOption::TempIndexRad => {
                     let k_t = 3.5 * dt_frac;
                     let k_rad = 0.015 * dt_frac;
                     let t_term = (softplus(&temp_diff, 0.8)? * k_t)?;
                     let r_term = (softplus(&temp_diff, 0.5)? * k_rad)?;
                     (t_term + r_term)?
                 }
+                _ => unreachable!(),
             };
             let actual_melt = softmin(&melt_pot, &swe_accum, 0.8)?;
             swe = (&swe_accum - &actual_melt)?;
@@ -136,12 +253,12 @@ impl DiffDripModel {
 
             // 3. Differentiable Infiltration & Surface Runoff
             let (surface_runoff, infil) = match self.config.infiltration {
-                InfiltrationOption::VicVariableInfiltration | InfiltrationOption::Richards1DFiniteVol => {
+                InfiltrationOption::VicVariableInfiltration => {
                     let soil_max = 180.0f64;
                     let s_frac = (&soil_s / soil_max)?.clamp(0.02, 0.98)?;
                     let one_minus_s = (1.0 - &s_frac)?;
                     let log_term = one_minus_s.log()?;
-                    let pow_term = (log_term.mul(&p_vic_b)?).exp()?;
+                    let pow_term = (log_term.mul(&p_infil)?).exp()?;
                     let vic_runoff_frac = (1.0 - &pow_term)?.clamp(0.03, 0.95)?;
 
                     let s_runoff = liquid_in.mul(&vic_runoff_frac)?;
@@ -149,23 +266,25 @@ impl DiffDripModel {
                     (s_runoff, inf)
                 }
                 InfiltrationOption::GreenAmpt => {
-                    let ksat = (&p_vic_b * 30.0)?;
+                    let ksat = (&p_infil * 30.0)?;
                     let deficit = softplus(&(100.0 - &soil_s)?, 0.5)?;
                     let suction_term = ((&deficit * 0.02)? + 1.0)?;
                     let f_cap = (&ksat.mul(&suction_term)? * dt_frac)?;
                     let s_runoff = softplus(&(&liquid_in - &f_cap)?, 0.5)?;
-                    let inf = (&liquid_in - &s_runoff)?.clamp(0.0, 500.0)?;
+                    let s_runoff = softmin(&s_runoff, &liquid_in, 0.5)?;
+                    let inf = (&liquid_in - &s_runoff)?;
                     (s_runoff, inf)
                 }
                 InfiltrationOption::CurveNumber => {
-                    let s_cn = 100.0f64;
-                    let ia = 20.0f64;
-                    let p_minus_ia = softplus(&(&liquid_in - ia)?, 0.5)?;
-                    let denom = ((&liquid_in - ia)? + s_cn)?.clamp(1.0, 1000.0)?;
-                    let s_runoff = (p_minus_ia.sqr()?.div(&denom))?;
-                    let inf = (&liquid_in - &s_runoff)?.clamp(0.0, 500.0)?;
+                    let s_cn = ((&p_infil * 200.0)? + 10.0)?;
+                    let ia = (&s_cn * 0.2)?;
+                    let p_minus_ia = softplus(&(&liquid_in - &ia)?, 0.5)?;
+                    let denom = ((&p_minus_ia + &s_cn)? + 1.0)?;
+                    let s_runoff = softmin(&p_minus_ia.sqr()?.div(&denom)?, &liquid_in, 0.5)?;
+                    let inf = (&liquid_in - &s_runoff)?;
                     (s_runoff, inf)
                 }
+                _ => unreachable!(),
             };
             let soil_s_accum = (&soil_s + &infil)?;
 
@@ -175,109 +294,136 @@ impl DiffDripModel {
             let soil_aet = softmin(&trans_demand, &soil_avail, 0.5)?;
             let soil_s_post_et = (&soil_s_accum - &soil_aet)?;
 
-            // 4. Differentiable Vadose Percolation
+            // 4. Differentiable Vadose Percolation (col 2: p_perc_rate)
             let actual_perc = match self.config.percolation {
                 PercolationOption::BrooksCorey | PercolationOption::VanGenuchten => {
                     let drainable_soil = softplus(&(&soil_s_post_et - 40.0)?, 0.5)?;
                     let se = (&drainable_soil / 120.0)?.clamp(0.01, 1.0)?;
-                    let perc_rate = (se.powf(2.0)? * (20.0 * dt_frac))?;
+                    let perc_rate = (se.powf(2.0)?.mul(&p_perc_rate)? * (20.0 * dt_frac))?;
                     softmin(&perc_rate, &drainable_soil, 0.5)?
                 }
                 PercolationOption::LinearBucket => {
                     let drainable_soil = softplus(&(&soil_s_post_et - 40.0)?, 0.5)?;
-                    let drain_factor = ((&p_arno_d1 * dt_frac)? * 0.25)?;
+                    let drain_factor = ((&p_perc_rate * dt_frac)? * 5.0)?;
                     softmin(&drainable_soil, &drain_factor, 0.5)?
                 }
+                _ => unreachable!(),
             };
-            soil_s = (&soil_s_post_et - &actual_perc)?.clamp(5.0, 250.0)?;
+            let soil_after_perc = (&soil_s_post_et - &actual_perc)?;
 
-            // Vadose Baseflow / Interflow
+            // Vadose Baseflow / Interflow (col 3: p_baseflow_rate)
             let vadose_interflow = match self.config.baseflow {
                 BaseflowOption::Arno => {
-                    let interflow_avail = softplus(&(&soil_s - 50.0)?, 0.5)?;
-                    (interflow_avail * (0.05 * dt_frac))?
+                    let interflow_avail = softplus(&(&soil_after_perc - 50.0)?, 0.5)?;
+                    let pot = (interflow_avail.mul(&p_baseflow_rate)? * (0.08 * dt_frac))?;
+                    softmin(&pot, &interflow_avail, 0.5)?
                 }
                 BaseflowOption::Topmodel => {
-                    let deficit = softplus(&(120.0 - &soil_s)?, 0.5)?;
+                    let deficit = softplus(&(120.0 - &soil_after_perc)?, 0.5)?;
                     let exp_term = (deficit * -0.03)?.exp()?;
-                    (exp_term * (4.0 * dt_frac))?
+                    let pot = (exp_term.mul(&p_baseflow_rate)? * (6.0 * dt_frac))?;
+                    softmin(&pot, &soil_after_perc, 0.5)?
                 }
                 BaseflowOption::LinearReservoir | BaseflowOption::PowerLaw => {
-                    let interflow_avail = softplus(&(&soil_s - 40.0)?, 0.5)?;
-                    (interflow_avail * (0.04 * dt_frac))?
+                    let interflow_avail = softplus(&(&soil_after_perc - 40.0)?, 0.5)?;
+                    let pot = (interflow_avail.mul(&p_baseflow_rate)? * (0.06 * dt_frac))?;
+                    softmin(&pot, &interflow_avail, 0.5)?
                 }
+                _ => unreachable!(),
             };
-            soil_s = (&soil_s - &vadose_interflow)?.clamp(5.0, 250.0)?;
+            let soil_after_interflow = (&soil_after_perc - &vadose_interflow)?;
+            // Smooth spill if soil storage exceeds 250 mm (no silent mass truncation)
+            let soil_spill = softplus(&(&soil_after_interflow - 250.0)?, 0.5)?;
+            soil_s = (&soil_after_interflow - &soil_spill)?;
 
-            // 5. Differentiable Groundwater & Aquifers
+            // 5. Differentiable Groundwater & Aquifers (cols 4, 5, 6: p_k_matrix, p_k_conduit, p_k_ex)
             let (q_gw, conduit_next, matrix_next) = match self.config.groundwater {
                 GroundwaterOption::KarstDualPorosity => {
-                    let conduit_in = (&actual_perc * 0.40)?;
-                    let matrix_in = (&actual_perc * 0.60)?;
+                    let conduit_in = (&actual_perc * 0.30)?;
+                    let matrix_in = (&actual_perc * 0.70)?;
                     let gw_conduit_accum = (&gw_conduit + &conduit_in)?;
                     let gw_matrix_accum = (&gw_matrix + &matrix_in)?;
 
-                    let q_c = gw_conduit_accum.mul(&(&p_k_conduit * dt_frac)?)?;
-                    let q_m = gw_matrix_accum.mul(&(&p_k_matrix * dt_frac)?)?;
+                    let diff_m_c = softplus(&(&gw_matrix_accum - &gw_conduit_accum)?, 0.5)?;
+                    let ex_pot = diff_m_c.mul(&(&p_k_ex * dt_frac)?)?;
+                    let ex_flux = softmin(&ex_pot, &gw_matrix_accum, 0.5)?;
 
-                    let c_next = (&gw_conduit_accum - &q_c)?.clamp(0.0, 200.0)?;
-                    let m_next = (&gw_matrix_accum - &q_m)?.clamp(0.0, 500.0)?;
+                    let c_post_ex = (&gw_conduit_accum + &ex_flux)?;
+                    let m_post_ex = (&gw_matrix_accum - &ex_flux)?;
+
+                    let q_c = softmin(&c_post_ex.mul(&(&p_k_conduit * dt_frac)?)?, &c_post_ex, 0.5)?;
+                    let q_m = softmin(&m_post_ex.mul(&(&p_k_matrix * dt_frac)?)?, &m_post_ex, 0.5)?;
+
+                    let c_next = (&c_post_ex - &q_c)?;
+                    let m_next = (&m_post_ex - &q_m)?;
                     let total_q = (&q_c + &q_m)?;
                     (total_q, c_next, m_next)
                 }
                 GroundwaterOption::UnconfinedWaterTable | GroundwaterOption::LinearReservoir => {
                     let gw_accum = (&gw_matrix + &actual_perc)?;
-                    let q_drain = gw_accum.mul(&(&p_k_matrix * dt_frac)?)?;
-                    let m_next = (&gw_accum - &q_drain)?.clamp(0.0, 500.0)?;
+                    let eff_k = ((&p_k_matrix + (&p_k_conduit * 0.05)?)? + (&p_k_ex * 0.05)?)?;
+                    let q_pot = gw_accum.mul(&(&eff_k * dt_frac)?)?;
+                    let q_drain = softmin(&q_pot, &gw_accum, 0.5)?;
+                    let m_next = (&gw_accum - &q_drain)?;
                     (q_drain, gw_conduit.clone(), m_next)
                 }
                 GroundwaterOption::NonlinearPowerLaw => {
                     let gw_accum = (&gw_matrix + &actual_perc)?;
                     let s_norm = (&gw_accum / 100.0)?.clamp(0.01, 5.0)?;
-                    let q_drain = ((s_norm.powf(1.5)?).mul(&p_k_matrix)? * (10.0 * dt_frac))?;
-                    let m_next = (&gw_accum - &q_drain)?.clamp(0.0, 500.0)?;
+                    let eff_k = ((&p_k_matrix + (&p_k_conduit * 0.05)?)? + (&p_k_ex * 0.05)?)?;
+                    let q_pot = ((s_norm.powf(1.5)?).mul(&eff_k)? * (10.0 * dt_frac))?;
+                    let q_drain = softmin(&q_pot, &gw_accum, 0.5)?;
+                    let m_next = (&gw_accum - &q_drain)?;
                     (q_drain, gw_conduit.clone(), m_next)
                 }
                 GroundwaterOption::Passive => {
                     (actual_perc.clone(), gw_conduit.clone(), gw_matrix.clone())
                 }
+                _ => unreachable!(),
             };
             gw_conduit = conduit_next;
             gw_matrix = matrix_next;
 
-            // Total lateral runoff depth in mm per HRU
-            let total_hru_q_mm = (((&surface_runoff + &q_gw)? + &vadose_interflow))?;
+            // Total lateral runoff depth in mm per HRU (including smooth soil spill)
+            let total_hru_q_mm = ((((&surface_runoff + &soil_spill)? + &q_gw)? + &vadose_interflow))?;
 
             // Convert HRU depth mm -> volume rate m³/s: (mm * 1e-3 * area) / dt
             let total_hru_q_m3_s = ((total_hru_q_mm.mul(&self.subbasin_areas_m2)? * 1e-3)? / dt)?;
 
-            // 6. Channel Reach Routing in Topological Level-Set Order
-            let mut reach_inflows_vec = vec![Tensor::zeros(1, candle_core::DType::F32, &self.device)?; n_reach];
+            // 6. Channel Reach Routing in Topological Level-Set Order (col 7: p_routing_k)
+            let mut reach_inflows_vec =
+                vec![Tensor::zeros(1, candle_core::DType::F32, &self.device)?; n_reach];
+            let mut reach_k_vec =
+                vec![Tensor::full(0.002f32, 1, &self.device)?; n_reach];
 
-            // Map HRU lateral inflows to their assigned reaches
-            for (hru_idx, &(reach_idx, _weight)) in self.network.hru_to_reach.iter().enumerate() {
-                let hru_flow = total_hru_q_m3_s.narrow(0, hru_idx, 1)?;
+            // Map HRU lateral inflows (weighted) and routing parameter to their assigned reaches
+            for (hru_idx, &(reach_idx, weight)) in self.network.hru_to_reach.iter().enumerate() {
+                let hru_flow = (total_hru_q_m3_s.narrow(0, hru_idx, 1)? * weight)?;
                 reach_inflows_vec[reach_idx] = (&reach_inflows_vec[reach_idx] + &hru_flow)?;
+                reach_k_vec[reach_idx] = p_routing_k.narrow(0, hru_idx, 1)?;
             }
 
-            let mut reach_outflows_vec = vec![Tensor::zeros(1, candle_core::DType::F32, &self.device)?; n_reach];
+            let mut reach_outflows_vec =
+                vec![Tensor::zeros(1, candle_core::DType::F32, &self.device)?; n_reach];
 
             for level in &self.network.level_sets {
                 for &r_idx in level {
                     let in_flow = &reach_inflows_vec[r_idx];
                     let prev_out = reach_prev_outflow.narrow(0, r_idx, 1)?;
-
-                    let q_out = match self.config.routing {
-                        RoutingOption::MuskingumCunge | RoutingOption::ImpulseResponse | RoutingOption::LumpedLag => {
-                            let q_comb = ((in_flow * 0.70)? + (&prev_out * 0.30)?)?;
-                            (&q_comb * 0.98)?
-                        }
-                        RoutingOption::KinematicWave => {
-                            let q_comb = ((in_flow * 0.85)? + (&prev_out * 0.15)?)?;
-                            (&q_comb * 0.99)?
-                        }
+                    let r_len_km = (self.reach_lengths_m.narrow(0, r_idx, 1)? / 10_000.0)?
+                        .clamp(0.1, 20.0)?;
+                    let r_slope = self.reach_slopes.narrow(0, r_idx, 1)?.clamp(1e-4, 0.2)?;
+                    let geom_scale = (r_slope.sqrt()? / &r_len_km)?;
+                    let base_w = match self.config.routing {
+                        RoutingOption::KinematicWave => 0.80f64,
+                        _ => 0.65f64,
                     };
+                    let w_in = ((&reach_k_vec[r_idx].mul(&geom_scale)? * 25.0)? + base_w)?
+                        .clamp(0.15, 0.95)?;
+                    let w_prev = (1.0 - &w_in)?;
 
+                    // Mass-conserving convex combination: w_in + w_prev == 1.0
+                    let q_out = (in_flow.mul(&w_in)? + prev_out.mul(&w_prev)?)?;
                     reach_outflows_vec[r_idx] = q_out.clone();
 
                     // Transfer outflow to downstream reach if connected
@@ -316,8 +462,9 @@ mod tests {
         let lengths = [5000.0f32, 5000.0f32];
         let slopes = [0.001f32, 0.001f32];
 
-        let config = ModelConfig::default();
-        let model = DiffDripModel::new(config, net, &areas, &lengths, &slopes, 86400.0, &dev)?;
+        let mut config = ModelConfig::default();
+        config.groundwater = GroundwaterOption::KarstDualPorosity;
+        let model = DiffDripModel::new(config, net.clone(), &areas, &lengths, &slopes, 86400.0, &dev)?;
 
         let t_steps = 5;
         let p = Tensor::new(&[[10.0f32, 10.0f32]; 5], &dev)?;
@@ -337,9 +484,14 @@ mod tests {
         let grads = outlet_flow.backward()?;
 
         let p_grad = grads.get(params_var.as_tensor()).expect("Missing parameter gradient!");
-        let grad_sum = p_grad.abs()?.sum_all()?.to_scalar::<f32>()?;
+        let grad_cols = p_grad.abs()?.sum(0)?.to_vec1::<f32>()?;
+        for (col, &g) in grad_cols.iter().enumerate() {
+            assert!(g > 0.0, "Column {col} ({}) had zero gradient", DIFF_PARAM_NAMES[col]);
+        }
 
-        assert!(grad_sum > 0.0, "Gradient w.r.t parameters was zero: {grad_sum}");
+        // Unsupported physics option must fail fast
+        let bad_cfg = ModelConfig::from_preset(crate::config::ModelPreset::WflowSbm);
+        assert!(DiffDripModel::new(bad_cfg, net, &areas, &lengths, &slopes, 86400.0, &dev).is_err());
         Ok(())
     }
 }

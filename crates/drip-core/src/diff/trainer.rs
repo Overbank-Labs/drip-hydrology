@@ -1,7 +1,7 @@
 use candle_core::{Device, Result, Tensor};
 use candle_nn::{AdamW, Optimizer, ParamsAdamW, VarMap};
 
-use super::engine::DiffDripModel;
+use super::engine::{DiffDripModel, DIFF_PARAM_NAMES};
 use super::nn::ParameterNet;
 
 /// Compute differentiable Kling-Gupta Efficiency (KGE) loss = 1 - KGE.
@@ -52,6 +52,15 @@ impl DiffTrainer {
         bounds_max: &[f32],
         device: &Device,
     ) -> Result<Self> {
+        if bounds_min.len() != DIFF_PARAM_NAMES.len() || bounds_max.len() != DIFF_PARAM_NAMES.len() {
+            return Err(candle_core::Error::Msg(format!(
+                "DiffTrainer expects exactly {} parameter bounds ({:?}), got min={}, max={}",
+                DIFF_PARAM_NAMES.len(),
+                DIFF_PARAM_NAMES,
+                bounds_min.len(),
+                bounds_max.len()
+            )));
+        }
         let varmap = VarMap::new();
         let net = ParameterNet::new(
             in_features,
@@ -68,6 +77,11 @@ impl DiffTrainer {
             net,
             device: device.clone(),
         })
+    }
+
+    /// Return the 8 parameter slot names predicted by `ParameterNet`.
+    pub fn parameter_names(&self) -> Vec<String> {
+        DIFF_PARAM_NAMES.iter().map(|s| (*s).to_string()).collect()
     }
 
     /// Train the neural network on multi-gauge observations using AdamW in pure Rust.
