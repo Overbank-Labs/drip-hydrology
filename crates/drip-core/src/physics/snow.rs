@@ -2,7 +2,7 @@ use crate::config::SnowOption;
 use crate::types::{Forcing, HruParams, HruState};
 
 /// Step snow accumulation, albedo aging, melt, and pore liquid retention.
-/// Returns (melt_mm, sublimation_mm, ground_liquid_input_mm).
+/// Returns (melt_mm, sublimation_mm, ground_liquid_input_mm, glacier_melt_mm).
 pub fn step_snow(
     state: &mut HruState,
     params: &HruParams,
@@ -11,7 +11,19 @@ pub fn step_snow(
     forcing: &Forcing,
     option: SnowOption,
     dt_seconds: f64,
-) -> (f64, f64, f64) {
+) -> (f64, f64, f64, f64) {
+    if option == SnowOption::HbvSnow {
+        let (melt, glacier_melt, ground_liquid) = crate::physics::wflow::step_hbv_snow_and_glacier(
+            state,
+            params,
+            snow_in_mm,
+            rain_throughfall_mm,
+            forcing.temp_c,
+            dt_seconds,
+        );
+        return (melt, 0.0, ground_liquid, glacier_melt);
+    }
+
     // 1. Accumulate fresh snowfall
     state.swe_mm += snow_in_mm;
 
@@ -29,7 +41,7 @@ pub fn step_snow(
         let ground_liquid = rain_throughfall_mm + state.snow_liquid_mm;
         state.snow_liquid_mm = 0.0;
         state.snow_temp_c = forcing.temp_c.min(0.0);
-        return (0.0, 0.0, ground_liquid);
+        return (0.0, 0.0, ground_liquid, 0.0);
     }
 
     let dt_days = dt_seconds / 86400.0;
@@ -97,6 +109,7 @@ pub fn step_snow(
                 }
             }
         }
+        SnowOption::HbvSnow => unreachable!(),
     }
 
     state.swe_mm -= melt + sublimation;
@@ -127,7 +140,7 @@ pub fn step_snow(
 
     state.snow_liquid_mm = final_liquid;
 
-    (melt, sublimation, ground_liquid_input)
+    (melt, sublimation, ground_liquid_input, 0.0)
 }
 
 #[cfg(test)]
@@ -148,6 +161,7 @@ mod tests {
             SnowOption::TempIndex,
             SnowOption::TempIndexRad,
             SnowOption::EnergyBalance2Layer,
+            SnowOption::HbvSnow,
         ] {
             let mut state = HruState {
                 swe_mm: 50.0,
@@ -158,7 +172,7 @@ mod tests {
             let snow_in = 0.0;
             let rain_in = 10.0;
 
-            let (melt, sub, ground_liquid) =
+            let (melt, sub, ground_liquid, _glac) =
                 step_snow(&mut state, &params, snow_in, rain_in, &forcing, opt, 86400.0);
 
             let final_total_water = state.swe_mm + state.snow_liquid_mm + ground_liquid + sub;

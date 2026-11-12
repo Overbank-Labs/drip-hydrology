@@ -12,6 +12,12 @@ pub struct ReachNetwork {
     pub level_sets: Vec<Vec<usize>>,
     /// Mapping from HRU index to (reach_index, fraction_weight).
     pub hru_to_reach: Vec<(usize, f64)>,
+    /// Optional cell-to-cell overland flow downstream receiver HRU index for each HRU.
+    #[serde(default)]
+    pub overland_downstream: Option<Vec<Option<usize>>>,
+    /// Topologically sorted overland HRU indices (upslope to downslope order).
+    #[serde(default)]
+    pub overland_topo_order: Option<Vec<usize>>,
 }
 
 impl ReachNetwork {
@@ -19,6 +25,16 @@ impl ReachNetwork {
     /// Returns error string if cycles are detected or reach indices are out of bounds.
     pub fn new(
         downstream: Vec<Option<usize>>,
+        hru_to_reach: Vec<(usize, f64)>,
+    ) -> Result<Self, String> {
+        let n = downstream.len();
+        Self::new_with_diversions(downstream, vec![None; n], hru_to_reach)
+    }
+
+    /// Build and validate a reach network DAG including optional diversion edges.
+    pub fn new_with_diversions(
+        downstream: Vec<Option<usize>>,
+        diversions: Vec<Option<usize>>,
         hru_to_reach: Vec<(usize, f64)>,
     ) -> Result<Self, String> {
         let n = downstream.len();
@@ -34,6 +50,16 @@ impl ReachNetwork {
                 }
             }
         }
+        for (i, div) in diversions.iter().enumerate() {
+            if let Some(target) = *div {
+                if target >= n {
+                    return Err(format!("Reach {i} diversion points to out-of-bounds reach {target}"));
+                }
+                if target == i {
+                    return Err(format!("Reach {i} diversion points to itself (loop)"));
+                }
+            }
+        }
 
         // Build in-degree and upstream adjacency
         let mut in_degree = vec![0; n];
@@ -41,6 +67,12 @@ impl ReachNetwork {
 
         for (u, &down) in downstream.iter().enumerate() {
             if let Some(v) = down {
+                in_degree[v] += 1;
+                upstreams[v].push(u);
+            }
+        }
+        for (u, &div) in diversions.iter().enumerate() {
+            if let Some(v) = div {
                 in_degree[v] += 1;
                 upstreams[v].push(u);
             }
@@ -65,7 +97,15 @@ impl ReachNetwork {
             level_map[u] = lvl;
             max_level = max_level.max(lvl);
 
+            let mut targets = Vec::new();
             if let Some(v) = downstream[u] {
+                targets.push(v);
+            }
+            if let Some(w) = diversions.get(u).copied().flatten() {
+                targets.push(w);
+            }
+
+            for v in targets {
                 in_degree_mut[v] -= 1;
                 if in_degree_mut[v] == 0 {
                     // Level is 1 + max level of all upstream parents
@@ -85,13 +125,15 @@ impl ReachNetwork {
             level_sets[level_map[i]].push(i);
         }
 
-        // Validate hru_to_reach
-        for (reach_idx, weight) in &hru_to_reach {
+        // Validate hru_to_reach indices and conservation weights (each HRU entry must sum to 1.0)
+        for (hru_i, (reach_idx, weight)) in hru_to_reach.iter().enumerate() {
             if *reach_idx >= n {
-                return Err(format!("HRU mapped to invalid reach index {reach_idx}"));
+                return Err(format!("HRU {hru_i} mapped to invalid reach index {reach_idx}"));
             }
-            if *weight < 0.0 {
-                return Err(format!("Negative HRU-to-reach routing weight {weight}"));
+            if (*weight - 1.0).abs() > 1e-6 {
+                return Err(format!(
+                    "HRU {hru_i} routing weight must equal 1.0 to conserve mass, got {weight}"
+                ));
             }
         }
 
@@ -100,13 +142,62 @@ impl ReachNetwork {
             topo_order,
             level_sets,
             hru_to_reach,
+            overland_downstream: None,
+            overland_topo_order: None,
         })
+    }
+
+    /// Attach overland flow routing edges across HRU columns (e.g. D8 raster hillslope).
+    /// Computes Kahn's topological order and verifies DAG has no cycles.
+    pub fn with_overland_routing(
+        mut self,
+        overland_downstream: Vec<Option<usize>>,
+    ) -> Result<Self, String> {
+        let n = overland_downstream.len();
+        let mut in_degree = vec![0; n];
+        for (i, &down) in overland_downstream.iter().enumerate() {
+            if let Some(target) = down {
+                if target >= n {
+                    return Err(format!("Overland cell {i} points to out-of-bounds cell {target}"));
+                }
+                if target == i {
+                    return Err(format!("Overland cell {i} points to itself (loop)"));
+                }
+                in_degree[target] += 1;
+            }
+        }
+
+        let mut queue = VecDeque::new();
+        for i in 0..n {
+            if in_degree[i] == 0 {
+                queue.push_back(i);
+            }
+        }
+
+        let mut topo_order = Vec::with_capacity(n);
+        while let Some(u) = queue.pop_front() {
+            topo_order.push(u);
+            if let Some(v) = overland_downstream[u] {
+                in_degree[v] -= 1;
+                if in_degree[v] == 0 {
+                    queue.push_back(v);
+                }
+            }
+        }
+
+        if topo_order.len() != n {
+            return Err("Cycle detected in overland flow network!".to_string());
+        }
+
+        self.overland_downstream = Some(overland_downstream);
+        self.overland_topo_order = Some(topo_order);
+        Ok(self)
     }
 
     /// Single lumped catchment network (1 reach, 1 HRU).
     pub fn single_reach(num_hrus: usize) -> Self {
         let downstream = vec![None];
-        let hru_to_reach = (0..num_hrus).map(|_| (0, 1.0 / num_hrus as f64)).collect();
+        let hru_to_reach = (0..num_hrus).map(|_| (0, 1.0)).collect();
         Self::new(downstream, hru_to_reach).unwrap()
     }
 }

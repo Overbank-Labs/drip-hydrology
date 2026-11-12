@@ -12,6 +12,10 @@ pub fn step_percolation(
     option: PercolationOption,
     dt_seconds: f64,
 ) -> (Vec<f64>, f64) {
+    if option == PercolationOption::WflowSbm {
+        return crate::physics::wflow::step_wflow_percolation(infiltrated_mm, state, params, dt_seconds);
+    }
+
     let num_layers = state.soil_moisture_fraction.len();
     if num_layers == 0 {
         return (Vec::new(), infiltrated_mm);
@@ -55,6 +59,19 @@ pub fn step_percolation(
                     0.0
                 }
             }
+            PercolationOption::SwatStorageRouting => {
+                // SWAT travel time percolation: perc = (SW - FC) * (1 - exp(-dt / TT))
+                let fc_water_mm = theta_fc * thickness_mm;
+                if current_water_mm > fc_water_mm {
+                    let drainable_porosity = (phi - theta_fc).max(0.01);
+                    let tt_sec = (drainable_porosity * thickness_mm / ksat_mm_s.max(1e-6)).max(10.0);
+                    let frac = 1.0 - (-dt_seconds / tt_sec).exp();
+                    frac * (current_water_mm - fc_water_mm) / dt_seconds
+                } else {
+                    0.0
+                }
+            }
+            PercolationOption::WflowSbm => unreachable!(),
         };
 
         let potential_drain_mm = drain_rate_mm_s * dt_seconds;
@@ -95,6 +112,8 @@ mod tests {
             PercolationOption::BrooksCorey,
             PercolationOption::VanGenuchten,
             PercolationOption::LinearBucket,
+            PercolationOption::SwatStorageRouting,
+            PercolationOption::WflowSbm,
         ] {
             let mut state = HruState {
                 soil_moisture_fraction: vec![0.35, 0.30, 0.25],

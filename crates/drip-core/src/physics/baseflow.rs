@@ -61,6 +61,13 @@ pub fn step_baseflow(
             let b = 1.5;
             k * current_storage_mm.powf(b)
         }
+        BaseflowOption::WflowSbm => {
+            let f_kv = params.f_kv_decay_m.max(0.01);
+            let slope = params.slope.max(0.001);
+            let kv0_m_d = params.soil_ksat_m_s.first().copied().unwrap_or(1e-5) * 86400.0;
+            let s_frac = (current_storage_mm / max_storage_mm).clamp(0.0, 1.0);
+            (kv0_m_d * slope / f_kv) * 1000.0 * s_frac
+        }
     };
 
     let pot_baseflow_mm = (baseflow_rate_mm_d * dt_days).max(0.0);
@@ -85,6 +92,7 @@ mod tests {
             BaseflowOption::Topmodel,
             BaseflowOption::LinearReservoir,
             BaseflowOption::PowerLaw,
+            BaseflowOption::WflowSbm,
         ] {
             let mut state = HruState {
                 soil_moisture_fraction: vec![0.30, 0.30, 0.35],

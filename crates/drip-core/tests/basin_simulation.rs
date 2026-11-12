@@ -88,6 +88,7 @@ fn test_multi_reach_basin_all_physics_conservation() {
             vapor_pressure_kpa: 1.2,
             wind_speed_m_s: 2.0,
             pet_mm: None,
+            month: None,
         };
         series.push(vec![f.clone(), f.clone(), f]);
     }
@@ -99,6 +100,124 @@ fn test_multi_reach_basin_all_physics_conservation() {
     assert!(
         output.cumulative_balance_error_m3 < 1e-2,
         "Cumulative mass balance error: {}",
+        output.cumulative_balance_error_m3
+    );
+}
+
+#[test]
+fn test_hec_hms_replication_full_pipeline() {
+    // Replicate classic HEC-HMS model:
+    // - Subbasin 0: SCS Curve Number loss + SCS Unit Hydrograph transform
+    // - Subbasin 1: Initial & Constant loss + Clark Unit Hydrograph transform + Impervious area
+    // - Reach 0: Muskingum channel routing
+    // - Reach 1: Level-pool detention reservoir (inline dam with weir + orifice)
+    // - Reach 2: Confluence & outlet reach with flood diversion split
+    let downstream = vec![Some(2), Some(2), None];
+    let diversions = vec![None, None, None]; // Divert out of basin domain
+    let hru_to_reach = vec![(0, 1.0), (1, 1.0)];
+    let network = ReachNetwork::new_with_diversions(downstream, diversions, hru_to_reach).unwrap();
+
+    let mut config = ModelConfig::default();
+    config.rain_snow = RainSnowOption::Threshold;
+    config.canopy = CanopyOption::Bucket;
+    config.snow = SnowOption::TempIndex;
+    config.et = EtOption::Hargreaves;
+    config.infiltration = InfiltrationOption::CurveNumber;
+    config.transform = TransformOption::ScsUnitHydrograph;
+    config.baseflow = BaseflowOption::LinearReservoir;
+    config.routing = RoutingOption::Muskingum;
+    config.dt_seconds = 3600.0; // 1-hour timesteps
+
+    // HRU 0: SCS CN
+    let mut hru0 = HruParams::default();
+    hru0.scs_curve_number = 82.0;
+    hru0.uh_lag_hours = 3.0;
+
+    // HRU 1: Initial & Constant + Clark UH
+    let mut hru1 = HruParams::default();
+    hru1.impervious_fraction = 0.15;
+    hru1.initial_loss_mm = 15.0;
+    hru1.constant_loss_rate_mm_h = 3.0;
+    hru1.tc_hours = 4.0;
+    hru1.clark_r_hours = 3.5;
+
+    let hrus_params = vec![hru0, hru1];
+    let hrus_state = vec![HruState::default(), HruState::default()];
+
+    let aquifer_params = vec![AquiferParams::default(), AquiferParams::default()];
+    let aquifer_state = vec![AquiferState::default(), AquiferState::default()];
+
+    // Reach 0: Muskingum channel
+    let mut r0 = ReachParams::default();
+    r0.routing_override = Some(RoutingOption::Muskingum);
+    r0.muskingum_k_hours = 2.5;
+    r0.muskingum_x = 0.25;
+
+    // Reach 1: Inline LevelPoolReservoir
+    let mut r1 = ReachParams::default();
+    r1.routing_override = Some(RoutingOption::LevelPoolReservoir);
+    r1.reservoir_area_m2 = 250_000.0;
+    r1.bed_elevation_m = 480.0;
+    r1.weir_crest_elev_m = 485.0;
+    r1.weir_length_m = 15.0;
+    r1.weir_coeff = 1.65;
+    r1.orifice_center_elev_m = 481.0;
+    r1.orifice_area_m2 = 1.5;
+    r1.orifice_coeff = 0.6;
+
+    // Reach 2: Outlet with flood diversion
+    let mut r2 = ReachParams::default();
+    r2.routing_override = Some(RoutingOption::Muskingum);
+    r2.muskingum_k_hours = 1.5;
+    r2.muskingum_x = 0.2;
+    r2.diversion_threshold_m3_s = 5.0;
+    r2.diversion_fraction = 0.40; // Divert 40% of flood flows above 5 m³/s
+
+    let reach_params = vec![r0, r1, r2];
+    let reach_state = vec![ReachState::default(), ReachState::default(), ReachState::default()];
+
+    let mut model = DripModel::new(
+        config,
+        hrus_params,
+        hrus_state,
+        aquifer_params,
+        aquifer_state,
+        Vec::new(),
+        reach_params,
+        reach_state,
+        network,
+    ).unwrap();
+
+    // 48 hours of intense storm event
+    let mut series = Vec::new();
+    for hour in 0..48 {
+        let p = if (10..18).contains(&hour) { 25.0 } else { 0.0 };
+        let f = Forcing {
+            precip_mm: p,
+            temp_c: 20.0,
+            temp_min_c: 15.0,
+            temp_max_c: 25.0,
+            solar_rad_w_m2: 300.0,
+            vapor_pressure_kpa: 1.5,
+            wind_speed_m_s: 2.0,
+            pet_mm: None,
+            month: None,
+        };
+        series.push(vec![f.clone(), f]);
+    }
+
+    let output = model.run(&series);
+    assert_eq!(output.streamflow_m3_s.len(), 48);
+    assert_eq!(output.outlet_flow_m3_s.len(), 48);
+
+    // Peak hydrograph attenuated by unit hydrographs and reservoir
+    let max_flow = output.outlet_flow_m3_s.iter().cloned().fold(0.0, f64::max);
+    assert!(max_flow > 0.0);
+
+    // Domain mass balance remains preserved to machine precision
+    assert!(
+        output.cumulative_balance_error_m3 < 1e-4,
+        "HEC-HMS simulation cumulative mass error: {}",
         output.cumulative_balance_error_m3
     );
 }

@@ -102,6 +102,19 @@ pub fn step_aquifer_column(
             fluxes.baseflow_mm = pot_matrix_q.min(state.deep_storage_mm);
             state.deep_storage_mm -= fluxes.baseflow_mm;
         }
+        GroundwaterOption::WflowSbm => {
+            let (bflow, cap_rise, leak) = crate::physics::wflow::step_wflow_groundwater(
+                state,
+                soil_state,
+                params,
+                soil_params,
+                recharge_mm,
+                dt_seconds,
+            );
+            fluxes.baseflow_mm = bflow;
+            fluxes.capillary_rise_mm = cap_rise;
+            fluxes.leakage_mm = leak;
+        }
     }
 
     fluxes
@@ -121,39 +134,50 @@ pub fn step_lateral_darcy(
     }
 
     let n = aquifer_states.len();
-    let mut volume_deltas_m3 = vec![0.0; n];
+    let mut raw_transfers = vec![0.0; connections.len()];
+    let mut gross_out_m3 = vec![0.0; n];
 
-    for conn in connections {
+    for (k, conn) in connections.iter().enumerate() {
         let i = conn.from_idx;
         let j = conn.to_idx;
         if i >= n || j >= n || i == j {
             continue;
         }
 
-        let h_i = aquifer_states[i].head_m;
-        let h_j = aquifer_states[j].head_m;
-        let dh = h_i - h_j;
-
-        let dist = conn.distance_m.max(10.0);
-        let grad = dh / dist;
-
-        // Darcy flux Q = T * grad * width * dt
+        let dh = aquifer_states[i].head_m - aquifer_states[j].head_m;
+        let grad = dh / conn.distance_m.max(10.0);
         let q_m3 = conn.transmissivity_m2_s * grad * conn.width_m * dt_seconds;
-
-        // Limit transfer to available storage in upstream cell
-        let transfer_m3 = if q_m3 > 0.0 {
-            let max_avail_m3 = aquifer_states[i].storage_mm * 1e-3 * 1_000_000.0 * 0.5; // safety factor
-            q_m3.min(max_avail_m3)
-        } else {
-            let max_avail_m3 = aquifer_states[j].storage_mm * 1e-3 * 1_000_000.0 * 0.5;
-            q_m3.max(-max_avail_m3)
-        };
-
-        volume_deltas_m3[i] -= transfer_m3;
-        volume_deltas_m3[j] += transfer_m3;
+        raw_transfers[k] = q_m3;
+        if q_m3 > 0.0 {
+            gross_out_m3[i] += q_m3;
+        } else if q_m3 < 0.0 {
+            gross_out_m3[j] += -q_m3;
+        }
     }
 
-    // Apply net volume changes to storage and update head
+    let out_scale: Vec<f64> = (0..n)
+        .map(|c| {
+            let max_avail = aquifer_states[c].storage_mm * 1e-3 * aquifer_params[c].area_m2.max(1.0) * 0.9;
+            if gross_out_m3[c] > max_avail && gross_out_m3[c] > 0.0 {
+                max_avail / gross_out_m3[c]
+            } else {
+                1.0
+            }
+        })
+        .collect();
+
+    let mut volume_deltas_m3 = vec![0.0; n];
+    for (k, conn) in connections.iter().enumerate() {
+        let q_m3 = raw_transfers[k];
+        if q_m3 == 0.0 {
+            continue;
+        }
+        let donor = if q_m3 > 0.0 { conn.from_idx } else { conn.to_idx };
+        let transfer_m3 = q_m3 * out_scale[donor];
+        volume_deltas_m3[conn.from_idx] -= transfer_m3;
+        volume_deltas_m3[conn.to_idx] += transfer_m3;
+    }
+
     for i in 0..n {
         let sy = aquifer_params[i].specific_yield.clamp(0.01, 0.5);
         let delta_mm = (volume_deltas_m3[i] / aquifer_params[i].area_m2.max(1.0)) * 1000.0;
@@ -221,6 +245,7 @@ mod tests {
             GroundwaterOption::NonlinearPowerLaw,
             GroundwaterOption::UnconfinedWaterTable,
             GroundwaterOption::KarstDualPorosity,
+            GroundwaterOption::WflowSbm,
         ] {
             let mut state = AquiferState::default();
             let mut soil_state = HruState::default();
@@ -237,7 +262,7 @@ mod tests {
             );
 
             let final_gw = state.storage_mm + state.deep_storage_mm;
-            let drained = fluxes.baseflow_mm + fluxes.karst_conduit_flow_mm + fluxes.capillary_rise_mm;
+            let drained = fluxes.baseflow_mm + fluxes.karst_conduit_flow_mm + fluxes.capillary_rise_mm + fluxes.leakage_mm;
             let diff = (initial_gw + recharge) - (final_gw + drained);
             assert!(
                 diff.abs() < 1e-10,
@@ -274,5 +299,32 @@ mod tests {
         let final_sum = states[0].storage_mm + states[1].storage_mm;
 
         assert!((initial_sum - final_sum).abs() < 1e-10);
+    }
+
+    #[test]
+    fn test_lateral_darcy_multi_edge_star_conservation() {
+        let mut states = vec![
+            AquiferState { head_m: 600.0, storage_mm: 5.0, ..Default::default() },
+            AquiferState { head_m: 450.0, storage_mm: 100.0, ..Default::default() },
+            AquiferState { head_m: 450.0, storage_mm: 100.0, ..Default::default() },
+            AquiferState { head_m: 450.0, storage_mm: 100.0, ..Default::default() },
+            AquiferState { head_m: 450.0, storage_mm: 100.0, ..Default::default() },
+        ];
+        let params = vec![AquiferParams::default(); 5];
+        let conns: Vec<LateralConnection> = (1..5)
+            .map(|j| LateralConnection {
+                from_idx: 0,
+                to_idx: j,
+                distance_m: 100.0,
+                width_m: 1000.0,
+                transmissivity_m2_s: 1.0,
+            })
+            .collect();
+
+        let init_sum: f64 = states.iter().map(|s| s.storage_mm).sum();
+        step_lateral_darcy(&mut states, &params, &conns, LateralGwOption::DarcyNetwork, 86400.0);
+        let final_sum: f64 = states.iter().map(|s| s.storage_mm).sum();
+        assert!((init_sum - final_sum).abs() < 1e-10, "Star Darcy created/lost mass: {} vs {}", init_sum, final_sum);
+        assert!(states[0].storage_mm >= 0.0);
     }
 }
