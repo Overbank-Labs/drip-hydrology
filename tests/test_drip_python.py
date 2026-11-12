@@ -200,4 +200,176 @@ def test_neural_trainer_modular_physics():
     assert np.all(sim >= 0.0)
 
 
+def test_design_storm():
+    # 24-hour SCS Type II storm with 100mm total depth
+    p_type2 = drip.design_storm(total_depth_mm=100.0, duration_hours=24.0, dt_seconds=3600.0, storm_type="scs_type_ii")
+    assert len(p_type2) == 24
+    assert np.all(p_type2 >= 0.0)
+    assert np.isclose(np.sum(p_type2), 100.0, atol=1e-5)
+    # Peak of SCS Type II occurs near hour 12
+    peak_idx = int(np.argmax(p_type2))
+    assert 11 <= peak_idx <= 13
+
+    # Alternating block
+    p_alt = drip.design_storm(total_depth_mm=50.0, duration_hours=12.0, dt_seconds=3600.0, storm_type="alternating_block")
+    assert len(p_alt) == 12
+    assert np.isclose(np.sum(p_alt), 50.0, atol=1e-5)
+
+
+def test_hec_hms_python_replication():
+    # HEC-HMS model configuration:
+    # SCS Curve Number loss, SCS Unit Hydrograph transform, Muskingum channel routing
+    config = drip.ModelConfig(
+        infiltration="curve_number",
+        transform="scs_unit_hydrograph",
+        routing="muskingum",
+        dt_seconds=3600.0,
+    )
+    d = config.to_dict()
+    assert d["infiltration"] == "curve_number"
+    assert d["transform"] == "scs_unit_hydrograph"
+    assert d["routing"] == "muskingum"
+
+    subbasins = [
+        {"name": "Upper Basin", "area_km2": 25.0, "reach_idx": 0},
+        {"name": "Lower Basin", "area_km2": 35.0, "reach_idx": 1},
+    ]
+    reaches = [
+        {
+            "reach_idx": 0,
+            "downstream": 1,
+            "length_km": 8.0,
+            "width_m": 12.0,
+            "slope": 0.003,
+            "routing": "level_pool_reservoir",
+        },
+        {
+            "reach_idx": 1,
+            "downstream": None,
+            "length_km": 12.0,
+            "width_m": 20.0,
+            "slope": 0.0015,
+            "routing": "muskingum",
+            "diversion_fraction": 0.30,
+            "diversion_threshold_m3_s": 2.0,
+        },
+    ]
+
+    model = drip.create_distributed_model(
+        config=config,
+        subbasins=subbasins,
+        reaches=reaches,
+        params={
+            "scs_curve_number_0": 85.0,
+            "uh_lag_hours_0": 2.5,
+            "scs_curve_number_1": 78.0,
+            "uh_lag_hours_1": 3.5,
+            "muskingum_k_hours_1": 2.0,
+            "muskingum_x_1": 0.2,
+            "reservoir_area_m2_0": 150000.0,
+            "weir_crest_elev_m_0": 484.0,
+            "weir_length_m_0": 10.0,
+        },
+    )
+
+    precip_24h = drip.design_storm(total_depth_mm=80.0, duration_hours=24.0, dt_seconds=3600.0)
+    temp_24h = np.full(24, 18.0)
+
+    res = model.run(precip_24h, temp_24h)
+    q = res["streamflow_m3_s"]
+    assert len(q) == 24
+    assert np.all(q >= 0.0)
+    assert np.max(q) > 0.0
+    assert res["cumulative_balance_error_m3"] < 1e-4
+
+
+def test_valid_hru_params_registry():
+    names = drip.valid_hru_params()
+    assert "topmodel_m" in names
+    assert "topmodel_ln_te" in names
+    assert "topmodel_ti_mean" in names
+    assert "f_kv_decay_m" in names
+    assert "canopy_max_storage_mm" in names
+
+
+def test_set_array_param():
+    model = drip.Model()
+    model.set_array_param("soil_layer_thickness_m", [0.05, 0.25, 0.70, 1.0])
+    out = model.step(precip_mm=10.0, temp_c=15.0)
+    assert out["mass_balance_error_m3"] < 1e-6
+
+
+def test_topmodel_calibration_works():
+    model = drip.Model.from_preset("topmodel")
+    p = np.array([0.0, 15.0, 30.0, 10.0, 0.0, 0.0])
+    t = np.full(6, 15.0)
+    truth = model.run(p, t)["streamflow_m3_s"]
+
+    # Calibrate topmodel params without KeyError
+    bounds = drip.presets()["topmodel"]["calibration_bounds"]
+    best_p, eval_res = drip.calibrate(
+        model=model,
+        precip_mm=p,
+        temp_c=t,
+        observed_flow=truth,
+        parameter_bounds=bounds,
+        max_evals=10,
+        metric="kge",
+        seed=42,
+    )
+    assert "topmodel_m" in best_p
+    assert "topmodel_ln_te" in best_p
+
+
+def test_parallel_workers_calibration():
+    model = drip.Model.from_preset("vic")
+    p = np.array([0.0, 20.0, 40.0, 10.0, 0.0, 0.0])
+    t = np.full(6, 14.0)
+    truth = model.run(p, t)["streamflow_m3_s"]
+
+    best_p, eval_res = drip.calibrate(
+        model=model,
+        precip_mm=p,
+        temp_c=t,
+        observed_flow=truth,
+        parameter_bounds={"canopy_max_storage_mm": (1.0, 6.0), "vic_b_infilt": (0.05, 0.40)},
+        max_evals=20,
+        workers=2,
+        seed=1,
+    )
+    assert eval_res["metrics"]["kge"] > 0.80
+    assert "canopy_max_storage_mm" in best_p
+
+
+def test_mcp_handler():
+    import json
+    from drip.mcp import handle_request
+
+    # Test tools/list
+    list_resp = handle_request({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+    tools = [t["name"] for t in list_resp["result"]["tools"]]
+    assert "drip_get_catalog" in tools
+    assert "drip_simulate_basin" in tools
+    assert "drip_run_workflow" in tools
+
+    # Test drip_simulate_basin with preset
+    sim_resp = handle_request({
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "tools/call",
+        "params": {
+            "name": "drip_simulate_basin",
+            "arguments": {
+                "precip_mm": [0.0, 20.0, 10.0],
+                "temp_c": [15.0, 14.0, 16.0],
+                "preset": "hec_hms",
+            },
+        },
+    })
+    res_data = json.loads(sim_resp["result"]["content"][0]["text"])
+    assert len(res_data["streamflow_m3_s"]) == 3
+    assert res_data["balance_error_m3"] < 1e-4
+
+
+
 

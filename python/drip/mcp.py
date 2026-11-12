@@ -6,6 +6,7 @@ import sys
 import numpy as np
 from ._drip import Model, ModelConfig, schema
 from .ai import calculate_signatures
+from .config import run_from_config
 
 
 def handle_request(req: dict) -> dict:
@@ -31,7 +32,7 @@ def handle_request(req: dict) -> dict:
                 "tools": [
                     {
                         "name": "drip_get_catalog",
-                        "description": "Get complete catalog of all selectable hydrology physics modules and parameters.",
+                        "description": "Get complete catalog of all selectable hydrology physics modules, model presets, and parameters.",
                         "inputSchema": {"type": "object", "properties": {}},
                     },
                     {
@@ -42,9 +43,23 @@ def handle_request(req: dict) -> dict:
                             "properties": {
                                 "precip_mm": {"type": "array", "items": {"type": "number"}},
                                 "temp_c": {"type": "array", "items": {"type": "number"}},
-                                "config": {"type": "object"},
+                                "solar_rad": {"type": "array", "items": {"type": "number"}},
+                                "preset": {"type": "string", "description": "Canonical preset e.g. vic, hec_hms, wflow_sbm, hbv"},
+                                "params": {"type": "object", "description": "Parameter overrides dictionary"},
+                                "config": {"type": "object", "description": "Explicit physics stage configuration"},
                             },
                             "required": ["precip_mm", "temp_c"],
+                        },
+                    },
+                    {
+                        "name": "drip_run_workflow",
+                        "description": "Execute an end-to-end drip workflow (simulation, calibration, or multi-subbasin/grid modeling) from a declarative config dictionary or file path.",
+                        "inputSchema": {
+                            "type": "object",
+                            "properties": {
+                                "config": {"type": "object", "description": "Declarative config dictionary"},
+                                "config_path": {"type": "string", "description": "Path to TOML or JSON config file"},
+                            },
                         },
                     },
                     {
@@ -68,48 +83,93 @@ def handle_request(req: dict) -> dict:
         tool_name = params.get("name")
         args = params.get("arguments", {})
 
-        if tool_name == "drip_get_catalog":
-            cat = schema()
+        try:
+            if tool_name == "drip_get_catalog":
+                cat = schema()
+                return {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": {"content": [{"type": "text", "text": cat}]},
+                }
+
+            elif tool_name == "drip_simulate_basin":
+                p = np.array(args.get("precip_mm", []), dtype=np.float64)
+                t = np.array(args.get("temp_c", []), dtype=np.float64)
+                solar = np.array(args["solar_rad"], dtype=np.float64) if "solar_rad" in args else None
+
+                preset = args.get("preset")
+                cfg_dict = args.get("config", {})
+                param_dict = args.get("params", {})
+
+                if preset:
+                    model = Model.from_preset(preset)
+                elif cfg_dict:
+                    cfg = ModelConfig(**cfg_dict)
+                    model = Model(cfg)
+                else:
+                    model = Model()
+
+                for k, v in param_dict.items():
+                    model.set_param(k, float(v))
+
+                res = model.run(p, t, solar_rad=solar)
+                res_json = {
+                    "streamflow_m3_s": res["streamflow_m3_s"].tolist(),
+                    "mean_swe_mm": res["mean_swe_mm"].tolist(),
+                    "mean_soil_moisture": res["mean_soil_moisture"].tolist(),
+                    "balance_error_m3": res["cumulative_balance_error_m3"],
+                }
+                return {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": {"content": [{"type": "text", "text": json.dumps(res_json, indent=2)}]},
+                }
+
+            elif tool_name == "drip_run_workflow":
+                cfg_input = args.get("config") or args.get("config_path")
+                if not cfg_input:
+                    return {
+                        "jsonrpc": "2.0",
+                        "id": req_id,
+                        "error": {"code": -32602, "message": "Either 'config' or 'config_path' is required"},
+                    }
+                out = run_from_config(cfg_input)
+                res = out["results"]
+                summary = {
+                    "timesteps": len(res["streamflow_m3_s"]),
+                    "mean_streamflow_m3_s": float(np.mean(res["streamflow_m3_s"])),
+                    "peak_streamflow_m3_s": float(np.max(res["streamflow_m3_s"])),
+                    "cumulative_balance_error_m3": float(res["cumulative_balance_error_m3"]),
+                    "calibrated_params": out.get("calibrated_params"),
+                    "diagnostics": out.get("diagnostics"),
+                }
+                return {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": {"content": [{"type": "text", "text": json.dumps(summary, indent=2)}]},
+                }
+
+            elif tool_name == "drip_evaluate_hydrograph":
+                sim = np.array(args.get("simulated", []), dtype=np.float64)
+                obs = np.array(args.get("observed", []), dtype=np.float64)
+                metrics = calculate_signatures(sim, obs)
+                return {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": {"content": [{"type": "text", "text": json.dumps(metrics, indent=2)}]},
+                }
+
             return {
                 "jsonrpc": "2.0",
                 "id": req_id,
-                "result": {"content": [{"type": "text", "text": cat}]},
+                "error": {"code": -32601, "message": f"Unknown tool: {tool_name}"},
             }
-
-        elif tool_name == "drip_simulate_basin":
-            p = np.array(args.get("precip_mm", []), dtype=np.float64)
-            t = np.array(args.get("temp_c", []), dtype=np.float64)
-            cfg_dict = args.get("config", {})
-            cfg = ModelConfig(**cfg_dict) if cfg_dict else ModelConfig()
-            model = Model(cfg)
-            res = model.run(p, t)
-            res_json = {
-                "streamflow_m3_s": res["streamflow_m3_s"].tolist(),
-                "mean_swe_mm": res["mean_swe_mm"].tolist(),
-                "mean_soil_moisture": res["mean_soil_moisture"].tolist(),
-                "balance_error_m3": res["cumulative_balance_error_m3"],
-            }
+        except Exception as e:
             return {
                 "jsonrpc": "2.0",
                 "id": req_id,
-                "result": {"content": [{"type": "text", "text": json.dumps(res_json, indent=2)}]},
+                "error": {"code": -32000, "message": str(e)},
             }
-
-        elif tool_name == "drip_evaluate_hydrograph":
-            sim = np.array(args.get("simulated", []), dtype=np.float64)
-            obs = np.array(args.get("observed", []), dtype=np.float64)
-            metrics = calculate_signatures(sim, obs)
-            return {
-                "jsonrpc": "2.0",
-                "id": req_id,
-                "result": {"content": [{"type": "text", "text": json.dumps(metrics, indent=2)}]},
-            }
-
-        return {
-            "jsonrpc": "2.0",
-            "id": req_id,
-            "error": {"code": -32601, "message": f"Unknown tool: {tool_name}"},
-        }
 
     return {
         "jsonrpc": "2.0",

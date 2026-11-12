@@ -1,6 +1,7 @@
 """AI tools for automated physics selection, parameterization priors, and diagnostic hypothesis testing."""
 
 from __future__ import annotations
+from concurrent.futures import ThreadPoolExecutor
 import json
 from typing import Any, Tuple
 import numpy as np
@@ -68,6 +69,11 @@ def design_model(
     # Fallback to expert rule-based configuration if no LLM client is provided
     desc = basin_description.lower()
 
+    if any(k in desc for k in ["wflow", "sbm", "feddes", "gash"]):
+        cfg = ModelConfig.from_preset("wflow_sbm")
+        if client is None:
+            return cfg, "Expert rule-based selection: selected wflow_sbm preset from SBM/Feddes/Gash cues."
+
     snow = "temp_index"
     if any(k in desc for k in ["alpine", "glacier", "mountain", "energy balance", "high elevation"]):
         snow = "energy_balance_2layer"
@@ -88,22 +94,33 @@ def design_model(
     if any(k in desc for k in ["losing", "ephemeral", "dry riverbed", "alluvial"]):
         stream_aq = "riverbed_conductance"
 
+    transform = "passthrough"
+    if any(k in desc for k in ["unit hydrograph", "scs uh", "nrcs"]):
+        transform = "scs_unit_hydrograph"
+    elif any(k in desc for k in ["clark", "time-area"]):
+        transform = "clark_unit_hydrograph"
+    elif any(k in desc for k in ["kinematic overland", "sheet flow"]):
+        transform = "kinematic_wave"
+
     routing = "muskingum_cunge"
-    if any(k in desc for k in ["steep channel", "torrent", "kinematic"]):
+    if any(k in desc for k in ["steep channel", "torrent", "kinematic wave routing"]):
         routing = "kinematic_wave"
+    elif any(k in desc for k in ["reservoir", "dam", "level pool"]):
+        routing = "level_pool_reservoir"
 
     cfg = ModelConfig(
         snow=snow,
         infiltration=infil,
         groundwater=gw,
         stream_aquifer=stream_aq,
+        transform=transform,
         routing=routing,
     )
 
     if client is None:
         rationale = (
             f"Expert rule-based selection: selected snow={snow}, infiltration={infil}, "
-            f"groundwater={gw}, stream_aquifer={stream_aq}, routing={routing} from description cues."
+            f"groundwater={gw}, stream_aquifer={stream_aq}, transform={transform}, routing={routing} from description cues."
         )
         return cfg, rationale
 
@@ -114,7 +131,7 @@ And the drip physics catalog:
 {json.dumps(catalog['physics_stages'], indent=2)}
 
 Select the most appropriate physics option for each stage. Return a valid JSON object with keys:
-"rain_snow", "canopy", "snow", "et", "infiltration", "percolation", "baseflow", "groundwater", "lateral_gw", "stream_aquifer", "routing", and "rationale".
+"rain_snow", "canopy", "snow", "et", "infiltration", "percolation", "baseflow", "groundwater", "lateral_gw", "stream_aquifer", "transform", "routing", and "rationale".
 """
     response = client.chat.completions.create(
         model=model,
@@ -160,12 +177,18 @@ def calibrate(
     temp_c: np.ndarray,
     observed_flow: np.ndarray,
     solar_rad: np.ndarray | None = None,
+    vapor_press: np.ndarray | None = None,
+    wind_speed: np.ndarray | None = None,
+    pet: np.ndarray | None = None,
+    months: np.ndarray | None = None,
     parameter_bounds: dict[str, tuple[float, float]] | None = None,
     initial_values: dict[str, float] | None = None,
     max_evals: int = 250,
     metric: str = "kge",
     area_scale: float = 1.0,
     seed: int = 42,
+    reach_idx: int | None = None,
+    workers: int = 1,
 ) -> tuple[dict[str, float], dict[str, Any]]:
     """Calibrate model parameters using Dynamically Dimensioned Search (DDS).
     
@@ -200,29 +223,51 @@ def calibrate(
         current_x = (lows + highs) / 2.0
     best_x = current_x.copy()
 
-    def eval_candidate(x_vec: np.ndarray) -> float:
-        model.reset()
+    is_grid = getattr(model, "grid_shape", None) is not None
+
+    def eval_candidate_on_model(m_inst: Any, x_vec: np.ndarray) -> float:
+        m_inst.reset()
         for k, v in zip(param_names, x_vec):
-            model.set_param(k, float(v))
-        res = model.run(precip_mm, temp_c, solar_rad=solar_rad)
-        sim_q = res["streamflow_m3_s"] * area_scale
+            m_inst.set_param(k, float(v))
+        if is_grid:
+            res = m_inst.run(
+                precip_mm,
+                temp_c,
+                solar_rad=solar_rad,
+                vapor_press=vapor_press,
+                wind_speed=wind_speed,
+                pet=pet,
+                months=months,
+                return_grids=False,
+            )
+        else:
+            res = m_inst.run(
+                precip_mm,
+                temp_c,
+                solar_rad=solar_rad,
+                vapor_press=vapor_press,
+                wind_speed=wind_speed,
+                pet=pet,
+                months=months,
+            )
+        if reach_idx is not None and "reach_streamflow_m3_s" in res:
+            sim_q = res["reach_streamflow_m3_s"][:, reach_idx] * area_scale
+        else:
+            sim_q = res["streamflow_m3_s"] * area_scale
         sigs = calculate_signatures(sim_q, observed_flow)
         val = sigs.get(metric, -999.0)
         return val
 
-    best_score = eval_candidate(best_x)
+    best_score = eval_candidate_on_model(model, best_x)
 
-    # DDS loop
-    r = 0.2  # perturbation parameter
-    for step in range(1, max_evals + 1):
-        # Probability of including each coordinate in perturbation
+    def perturb_candidate(base: np.ndarray, step: int) -> np.ndarray:
         p = 1.0 - (np.log(step) / np.log(max_evals)) if max_evals > 1 else 1.0
         mask = rng.random(len(param_names)) < p
         if not np.any(mask):
             mask[rng.integers(0, len(param_names))] = True
 
-        candidate_x = best_x.copy()
-        sigma = r * (highs - lows)
+        candidate_x = base.copy()
+        sigma = 0.2 * (highs - lows)
         perturb = rng.normal(0.0, sigma)
         candidate_x[mask] += perturb[mask]
 
@@ -236,11 +281,34 @@ def calibrate(
                 candidate_x[i] = highs[i] - (candidate_x[i] - highs[i])
                 if candidate_x[i] < lows[i]:
                     candidate_x[i] = highs[i]
+        return candidate_x
 
-        score = eval_candidate(candidate_x)
-        if score > best_score:
-            best_score = score
-            best_x = candidate_x.copy()
+    # DDS loop (sequential or parallel workers)
+    step = 1
+    if workers > 1:
+        pool = ThreadPoolExecutor(max_workers=workers)
+        clones = [model.clone() for _ in range(workers)]
+        while step <= max_evals:
+            batch_size = min(workers, max_evals - step + 1)
+            candidates = [perturb_candidate(best_x, step + i) for i in range(batch_size)]
+            futures = [
+                pool.submit(eval_candidate_on_model, clones[i], candidates[i])
+                for i in range(batch_size)
+            ]
+            scores = [f.result() for f in futures]
+            for c_x, sc in zip(candidates, scores):
+                if sc > best_score:
+                    best_score = sc
+                    best_x = c_x.copy()
+            step += batch_size
+        pool.shutdown(wait=False)
+    else:
+        for s in range(1, max_evals + 1):
+            cand = perturb_candidate(best_x, s)
+            score = eval_candidate_on_model(model, cand)
+            if score > best_score:
+                best_score = score
+                best_x = cand.copy()
 
     best_params = {k: float(v) for k, v in zip(param_names, best_x)}
 
@@ -248,8 +316,19 @@ def calibrate(
     model.reset()
     for k, v in best_params.items():
         model.set_param(k, v)
-    final_res = model.run(precip_mm, temp_c, solar_rad=solar_rad)
-    final_sim_q = final_res["streamflow_m3_s"] * area_scale
+    final_res = model.run(
+        precip_mm,
+        temp_c,
+        solar_rad=solar_rad,
+        vapor_press=vapor_press,
+        wind_speed=wind_speed,
+        pet=pet,
+        months=months,
+    )
+    if reach_idx is not None and "reach_streamflow_m3_s" in final_res:
+        final_sim_q = final_res["reach_streamflow_m3_s"][:, reach_idx] * area_scale
+    else:
+        final_sim_q = final_res["streamflow_m3_s"] * area_scale
     final_eval = diagnose(final_sim_q, observed_flow)
     final_eval["simulated_flow"] = final_sim_q
     final_eval["best_score"] = best_score
