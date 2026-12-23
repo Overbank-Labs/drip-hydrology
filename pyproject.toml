@@ -5,10 +5,27 @@ build-backend = "maturin"
 [project]
 name = "drip-hydrology"
 version = "0.1.0"
-description = "Fast, modular, physically-based hydrology playground in Rust with Python bindings"
+description = "Fast, modular, physically-based hydrology engine in Rust with Python bindings"
 readme = "README.md"
+license = { file = "LICENSE" }
 requires-python = ">=3.10"
 authors = [{ name = "Kel Markert" }]
+keywords = ["hydrology", "watershed", "runoff", "flood", "water-resources", "geospatial", "rust"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: Apache Software License",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Rust",
+    "Topic :: Scientific/Engineering :: Hydrology",
+]
 dependencies = [
     "numpy>=1.24",
 ]
@@ -21,6 +38,10 @@ geo = [
     "xarray>=2023.0",
     "pandas>=2.0",
     "scipy>=1.10",
+    "zarr>=2.16",
+]
+cluster = [
+    "dask[distributed]>=2024.1",
 ]
 test = [
     "pytest>=7.0",
