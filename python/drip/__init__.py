@@ -1,19 +1,62 @@
 """drip: Fast, modular, physically-based hydrology playground in Rust with Python bindings."""
 
+from typing import Any
 import numpy as np
-from ._drip import Model, ModelConfig, NeuralTrainer, schema, valid_hru_params
-from .ai import calibrate
+from ._drip import (
+    HAS_DIFF,
+    SCHEMA_VERSION,
+    Model,
+    ModelConfig,
+    available_threads,
+    get_num_threads,
+    schema,
+    set_num_threads,
+    valid_hru_params,
+)
+if HAS_DIFF:
+    from ._drip import NeuralTrainer
+else:
+    class NeuralTrainer:  # type: ignore[no-redef]
+        """Placeholder raised when drip-hydrology was compiled without the optional 'diff' feature."""
+
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            raise ImportError(
+                "NeuralTrainer requires the optional 'diff' Rust feature (candle-core). "
+                "Build from source with: maturin develop --release --features diff"
+            )
+
+from .results import SimulationResult
+from . import metrics
+from .metrics import calculate_signatures, diagnose
+from . import calibration
+from .calibration import calibrate
+from . import io
+from . import geo
+from . import cluster
 from . import ai
 from .config import build_from_config, run_from_config, load_config
 
 __version__ = "0.1.0"
 __all__ = [
+    "HAS_DIFF",
+    "SCHEMA_VERSION",
     "Model",
     "ModelConfig",
     "NeuralTrainer",
+    "SimulationResult",
     "schema",
     "valid_hru_params",
+    "set_num_threads",
+    "get_num_threads",
+    "available_threads",
+    "metrics",
+    "calculate_signatures",
+    "diagnose",
+    "calibration",
     "calibrate",
+    "io",
+    "geo",
+    "cluster",
     "create_distributed_model",
     "create_grid_model",
     "apply_land_cover",
@@ -274,17 +317,32 @@ def create_distributed_model(
     subbasins = subbasins or []
     reaches = reaches or []
 
-    if preset is not None:
-        cfg = ModelConfig.from_preset(preset)
-    elif isinstance(config, str):
+    preset_name: str | None = preset
+    if isinstance(config, str):
+        preset_name = preset_name or config
         cfg = ModelConfig.from_preset(config)
     elif config is not None:
         cfg = config
+    elif preset_name is not None:
+        cfg = ModelConfig.from_preset(preset_name)
     else:
+        preset_name = "vic"
         cfg = ModelConfig.from_preset("vic")
+
+    # Map potentially non-contiguous or out-of-order reach_idx IDs onto dense 0..N-1 indices
+    reach_id_to_pos: dict[int, int] = {}
+    for pos, r in enumerate(reaches):
+        rid = int(r["reach_idx"]) if r.get("reach_idx") is not None else pos
+        reach_id_to_pos[rid] = pos
+
+    def _map_reach_id(raw_id: Any) -> int:
+        rid = int(raw_id)
+        return reach_id_to_pos.get(rid, rid)
 
     subbasin_areas = []
     subbasin_to_reach = []
+    infiltration_overrides: list[str | None] = []
+    transform_overrides: list[str | None] = []
     generated_params = {}
     hru_monthly_lai = {}
     hru_monthly_albedo = {}
@@ -296,7 +354,9 @@ def create_distributed_model(
 
     for sb in subbasins:
         total_area_m2 = float(sb.get("area_m2", sb.get("area_km2", 1.0) * 1e6))
-        reach_idx = int(sb["reach_idx"])
+        reach_idx = _map_reach_id(sb["reach_idx"])
+        sb_infil_ov = sb.get("infiltration") or sb.get("infiltration_override")
+        sb_trans_ov = sb.get("transform") or sb.get("transform_override")
 
         tiles = sb.get("land_covers") or sb.get("tiles") or sb.get("hrus")
         bands = sb.get("elevation_bands") or sb.get("snow_bands")
@@ -311,12 +371,16 @@ def create_distributed_model(
                 t_frac = float(tile.get("fraction", 1.0 / len(eff_tiles)))
                 t_type = str(tile.get("type", tile.get("land_cover", "grassland"))).lower()
                 prof = profiles.get(t_type, profiles.get("grassland", {}))
+                t_infil_ov = tile.get("infiltration") or tile.get("infiltration_override") or sb_infil_ov
+                t_trans_ov = tile.get("transform") or tile.get("transform_override") or sb_trans_ov
 
                 for band in eff_bands:
                     b_frac = float(band.get("fraction", 1.0 / len(eff_bands)))
                     hru_area = total_area_m2 * t_frac * b_frac
                     subbasin_areas.append(hru_area)
                     subbasin_to_reach.append(reach_idx)
+                    infiltration_overrides.append(str(t_infil_ov) if t_infil_ov else None)
+                    transform_overrides.append(str(t_trans_ov) if t_trans_ov else None)
 
                     # Subbasin-level parameter inheritance (only known valid HRU params)
                     for k, v in sb.items():
@@ -341,19 +405,19 @@ def create_distributed_model(
                         elif k in VALID_HRU_PARAMS and isinstance(v, (int, float)):
                             generated_params[f"{k}_{current_hru_idx}"] = float(v)
 
-                    # Elevation and temperature lapse adjustment
+                    # Elevation and physical air-temperature lapse offset across all stages
                     band_elev = float(band.get("elevation_m", ref_elev))
                     generated_params[f"elevation_m_{current_hru_idx}"] = band_elev
                     delta_z = band_elev - ref_elev
                     if abs(delta_z) > 1e-3:
-                        base_thresh = float(tile.get("snow_t_thresh_c", sb.get("snow_t_thresh_c", 0.5)))
-                        thresh_lapsed = base_thresh + lapse_rate * (delta_z / 1000.0)
-                        generated_params[f"snow_t_thresh_c_{current_hru_idx}"] = thresh_lapsed
+                        generated_params[f"temp_offset_c_{current_hru_idx}"] = -lapse_rate * (delta_z / 1000.0)
 
                     current_hru_idx += 1
         else:
             subbasin_areas.append(total_area_m2)
             subbasin_to_reach.append(reach_idx)
+            infiltration_overrides.append(str(sb_infil_ov) if sb_infil_ov else None)
+            transform_overrides.append(str(sb_trans_ov) if sb_trans_ov else None)
             if "elevation_m" in sb:
                 generated_params[f"elevation_m_{current_hru_idx}"] = float(sb["elevation_m"])
             for k, v in sb.items():
@@ -374,8 +438,8 @@ def create_distributed_model(
 
     for r in reaches:
         ds = r.get("downstream")
-        if ds is not None and str(ds).strip() not in ["", "-1", "none", "null"]:
-            downstreams.append(int(ds))
+        if ds is not None and str(ds).strip().lower() not in ["", "-1", "none", "null"]:
+            downstreams.append(_map_reach_id(ds))
         else:
             downstreams.append(None)
         lengths.append(float(r.get("length_m", r.get("length_km", 5.0) * 1000.0)))
@@ -385,10 +449,12 @@ def create_distributed_model(
         r_override = r.get("routing") or r.get("routing_override")
         routing_overrides.append(str(r_override) if r_override else None)
 
-        div_target = r.get("diversion_target") or r.get("diversion_target_reach")
-        if div_target is not None:
+        div_target = r.get("diversion_target")
+        if div_target is None:
+            div_target = r.get("diversion_target_reach")
+        if div_target is not None and str(div_target).strip().lower() not in ["", "-1", "none", "null"]:
             has_any_diversion = True
-            diversion_targets.append(int(div_target))
+            diversion_targets.append(_map_reach_id(div_target))
         else:
             diversion_targets.append(None)
 
@@ -423,6 +489,9 @@ def create_distributed_model(
         diversion_targets=diversion_targets if has_any_diversion else None,
         diversion_thresholds=diversion_thresholds if has_any_diversion else None,
         diversion_fractions=diversion_fractions if has_any_diversion else None,
+        preset=preset_name,
+        infiltration_overrides=infiltration_overrides if any(infiltration_overrides) else None,
+        transform_overrides=transform_overrides if any(transform_overrides) else None,
     )
 
     if generated_params:
@@ -507,13 +576,16 @@ def create_grid_model(
     """
     ny, nx = shape
 
-    if preset is not None:
-        cfg = ModelConfig.from_preset(preset)
-    elif isinstance(config, str):
+    preset_name: str | None = preset
+    if isinstance(config, str):
+        preset_name = preset_name or config
         cfg = ModelConfig.from_preset(config)
     elif config is not None:
         cfg = config
+    elif preset_name is not None:
+        cfg = ModelConfig.from_preset(preset_name)
     else:
+        preset_name = "vic"
         cfg = ModelConfig.from_preset("vic")
 
     # Default to kinematic_wave overland flow for grid models unless transform explicitly customized
@@ -643,6 +715,7 @@ def create_grid_model(
         reach_widths_m=reach_widths_m,
         reach_slopes=reach_slopes,
         lateral_connections=lat_conns if lat_conns else None,
+        preset=preset_name,
     )
 
     if land_cover is not None:

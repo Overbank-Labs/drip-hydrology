@@ -2,11 +2,53 @@
 
 from __future__ import annotations
 import json
+import os
+from pathlib import Path
 import sys
 import numpy as np
 from ._drip import Model, ModelConfig, schema
-from .ai import calculate_signatures
+from .metrics import calculate_signatures
 from .config import run_from_config
+
+MAX_MCP_LINE_BYTES = 10 * 1024 * 1024  # 10 MB
+MAX_MCP_GRID_CELLS = 1_000_000
+MAX_MCP_EVALS = 10_000
+MAX_MCP_WORKERS = min(os.cpu_count() or 4, 16)
+
+
+def _mcp_security_policy() -> tuple[Path, bool, bool]:
+    allowed_root = Path(os.environ.get("DRIP_MCP_ROOT", os.getcwd())).resolve()
+    allow_writes = os.environ.get("DRIP_MCP_ALLOW_WRITES", "0") == "1"
+    allow_network = os.environ.get("DRIP_MCP_ALLOW_NETWORK", "0") == "1"
+    return allowed_root, allow_writes, allow_network
+
+
+def _sanitize_workflow_cfg(cfg: dict) -> dict:
+    clean = dict(cfg)
+    domain = clean.get("domain")
+    if isinstance(domain, dict) and "shape" in domain:
+        sh = domain["shape"]
+        if len(sh) == 2 and int(sh[0]) * int(sh[1]) > MAX_MCP_GRID_CELLS:
+            raise ValueError(
+                f"Grid shape {sh} exceeds MCP limit of {MAX_MCP_GRID_CELLS} cells"
+            )
+    calib = clean.get("calibration")
+    if isinstance(calib, dict):
+        calib_copy = dict(calib)
+        if "max_evals" in calib_copy:
+            calib_copy["max_evals"] = min(max(1, int(calib_copy["max_evals"])), MAX_MCP_EVALS)
+        if "workers" in calib_copy:
+            calib_copy["workers"] = min(max(1, int(calib_copy["workers"])), MAX_MCP_WORKERS)
+        if "num_threads" in calib_copy and calib_copy["num_threads"] is not None:
+            calib_copy["num_threads"] = min(max(1, int(calib_copy["num_threads"])), MAX_MCP_WORKERS)
+        clean["calibration"] = calib_copy
+    sim = clean.get("simulation")
+    if isinstance(sim, dict):
+        sim_copy = dict(sim)
+        if "num_threads" in sim_copy and sim_copy["num_threads"] is not None:
+            sim_copy["num_threads"] = min(max(1, int(sim_copy["num_threads"])), MAX_MCP_WORKERS)
+        clean["simulation"] = sim_copy
+    return clean
 
 
 def handle_request(req: dict) -> dict:
@@ -133,7 +175,15 @@ def handle_request(req: dict) -> dict:
                         "id": req_id,
                         "error": {"code": -32602, "message": "Either 'config' or 'config_path' is required"},
                     }
-                out = run_from_config(cfg_input)
+                allowed_root, allow_writes, allow_network = _mcp_security_policy()
+                if isinstance(cfg_input, dict):
+                    cfg_input = _sanitize_workflow_cfg(cfg_input)
+                out = run_from_config(
+                    cfg_input,
+                    allowed_root=allowed_root,
+                    allow_network=allow_network,
+                    allow_file_writes=allow_writes,
+                )
                 res = out["results"]
                 summary = {
                     "timesteps": len(res["streamflow_m3_s"]),
@@ -179,8 +229,30 @@ def handle_request(req: dict) -> dict:
 
 
 def main():
-    """Stdio JSON-RPC loop."""
-    for line in sys.stdin:
+    """Stdio JSON-RPC loop with bounded line size."""
+    while True:
+        line = sys.stdin.readline(MAX_MCP_LINE_BYTES + 1)
+        if not line:
+            break
+        if len(line) > MAX_MCP_LINE_BYTES:
+            sys.stdout.write(
+                json.dumps(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": None,
+                        "error": {"code": -32600, "message": "Request exceeds maximum allowed size"},
+                    }
+                )
+                + "\n"
+            )
+            sys.stdout.flush()
+            # Drain remainder of oversized line
+            while not line.endswith("\n"):
+                chunk = sys.stdin.readline(MAX_MCP_LINE_BYTES)
+                if not chunk:
+                    break
+                line = chunk
+            continue
         line = line.strip()
         if not line:
             continue

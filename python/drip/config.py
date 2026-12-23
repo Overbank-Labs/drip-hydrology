@@ -11,6 +11,7 @@ import csv
 import json
 import os
 from pathlib import Path
+import re
 import sys
 from typing import Any
 import urllib.parse
@@ -18,8 +19,10 @@ import urllib.request
 import numpy as np
 
 import drip
-from drip._drip import Model, ModelConfig
-from drip.ai import calibrate, design_model, diagnose
+from drip._drip import Model, ModelConfig, SCHEMA_VERSION
+from drip.ai import design_model
+from drip.calibration import calibrate
+from drip.metrics import diagnose
 
 try:
     import tomllib
@@ -34,49 +37,97 @@ except ModuleNotFoundError:  # pragma: no cover
 # 1. Config Ingestion & Path Resolution
 # -----------------------------------------------------------------------------
 
-def load_config(source: str | Path | dict) -> tuple[dict[str, Any], Path | None]:
+def _validate_config_schema_version(cfg: dict[str, Any]) -> dict[str, Any]:
+    if "schema_version" in cfg:
+        ver = int(cfg["schema_version"])
+        if ver < 1 or ver > SCHEMA_VERSION:
+            raise ValueError(
+                f"Unsupported config schema_version {ver} (supported: 1..={SCHEMA_VERSION})"
+            )
+    return cfg
+
+
+def load_config(
+    source: str | Path | dict,
+    allowed_root: Path | None = None,
+) -> tuple[dict[str, Any], Path | None]:
     """Load configuration from a file path, raw string, or dictionary."""
     if isinstance(source, dict):
-        return dict(source), None
+        return _validate_config_schema_version(dict(source)), None
 
-    path = Path(source) if isinstance(source, (str, Path)) and os.path.exists(str(source)) else None
-    if path is not None:
+    is_existing = isinstance(source, (str, Path)) and os.path.exists(str(source))
+    if is_existing:
+        path = _resolve_path(source, None, allowed_root=allowed_root)
+        assert path is not None
         base_dir = path.parent.resolve()
         content = path.read_text(encoding="utf-8")
         if path.suffix.lower() == ".json":
-            return json.loads(content), base_dir
+            return _validate_config_schema_version(json.loads(content)), base_dir
         if tomllib is None:
             raise ImportError("tomllib (Python 3.11+) or tomli is required to parse TOML configuration files.")
-        return tomllib.loads(content), base_dir
+        return _validate_config_schema_version(tomllib.loads(content)), base_dir
 
     # Treat string as raw TOML or JSON content
     text = str(source).strip()
     if text.startswith("{"):
-        return json.loads(text), None
+        return _validate_config_schema_version(json.loads(text)), None
     if tomllib is None:
         raise ImportError("tomllib (Python 3.11+) or tomli is required to parse TOML configuration files.")
-    return tomllib.loads(text), None
+    return _validate_config_schema_version(tomllib.loads(text)), None
 
 
-def _resolve_path(rel_path: str | Path | None, base_dir: Path | None) -> Path | None:
+def _resolve_path(
+    rel_path: str | Path | None,
+    base_dir: Path | None,
+    allowed_root: Path | None = None,
+) -> Path | None:
     if rel_path is None:
         return None
     p = Path(rel_path)
     if p.is_absolute() or base_dir is None:
-        return p
-    return (base_dir / p).resolve()
+        resolved = p.resolve()
+    else:
+        resolved = (base_dir / p).resolve()
+    if allowed_root is not None:
+        root_resolved = Path(allowed_root).resolve()
+        if not resolved.is_relative_to(root_resolved):
+            raise PermissionError(
+                f"Access denied: resolved path '{resolved}' escapes allowed workspace root '{root_resolved}'"
+            )
+    return resolved
 
 
 # -----------------------------------------------------------------------------
 # 2. Web Service Connectors (USGS NWIS, Open-Meteo, EPA NHDPlus)
 # -----------------------------------------------------------------------------
 
+_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_USGS_SITE_RE = re.compile(r"^\d{5,15}$")
+_HUC_RE = re.compile(r"^\d{2,12}$")
+
+
+def _validate_iso_date(label: str, val: str) -> str:
+    if not _ISO_DATE_RE.fullmatch(val):
+        raise ValueError(f"Invalid {label} '{val}': expected YYYY-MM-DD")
+    return val
+
+
 def fetch_usgs_flow(site_id: str, start_date: str, end_date: str) -> dict[str, float]:
     """Fetch daily mean streamflow from USGS NWIS and convert cfs to m³/s."""
-    url = (
-        f"https://waterservices.usgs.gov/nwis/dv/?format=json&sites={site_id}"
-        f"&startDT={start_date}&endDT={end_date}&statCd=00003&parameterCd=00060"
-    )
+    site_clean = str(site_id).strip()
+    if not _USGS_SITE_RE.fullmatch(site_clean):
+        raise ValueError(f"Invalid USGS site_id '{site_id}': expected 5-15 digits")
+    start_clean = _validate_iso_date("start_date", str(start_date).strip())
+    end_clean = _validate_iso_date("end_date", str(end_date).strip())
+    query = urllib.parse.urlencode({
+        "format": "json",
+        "sites": site_clean,
+        "startDT": start_clean,
+        "endDT": end_clean,
+        "statCd": "00003",
+        "parameterCd": "00060",
+    })
+    url = f"https://waterservices.usgs.gov/nwis/dv/?{query}"
     req = urllib.request.Request(url, headers={"User-Agent": "drip-hydrology-config"})
     with urllib.request.urlopen(req, timeout=30) as resp:
         data = json.loads(resp.read().decode("utf-8"))
@@ -105,13 +156,21 @@ def fetch_openmeteo_weather(
     timezone: str = "UTC",
 ) -> dict[str, Any]:
     """Fetch daily weather forcings from Open-Meteo Archive API."""
-    tz_enc = urllib.parse.quote(timezone)
-    url = (
-        f"https://archive-api.open-meteo.com/v1/archive?latitude={lat}&longitude={lon}"
-        f"&start_date={start_date}&end_date={end_date}"
-        "&daily=precipitation_sum,temperature_2m_mean,temperature_2m_max,temperature_2m_min,shortwave_radiation_sum"
-        f"&timezone={tz_enc}"
-    )
+    lat_f = float(lat)
+    lon_f = float(lon)
+    if not (-90.0 <= lat_f <= 90.0) or not (-180.0 <= lon_f <= 180.0):
+        raise ValueError(f"Invalid coordinates lat={lat_f}, lon={lon_f}")
+    start_clean = _validate_iso_date("start_date", str(start_date).strip())
+    end_clean = _validate_iso_date("end_date", str(end_date).strip())
+    query = urllib.parse.urlencode({
+        "latitude": f"{lat_f:.6f}",
+        "longitude": f"{lon_f:.6f}",
+        "start_date": start_clean,
+        "end_date": end_clean,
+        "daily": "precipitation_sum,temperature_2m_mean,temperature_2m_max,temperature_2m_min,shortwave_radiation_sum",
+        "timezone": str(timezone),
+    })
+    url = f"https://archive-api.open-meteo.com/v1/archive?{query}"
     req = urllib.request.Request(url, headers={"User-Agent": "drip-hydrology-config"})
     with urllib.request.urlopen(req, timeout=30) as resp:
         data = json.loads(resp.read().decode("utf-8"))
@@ -120,10 +179,13 @@ def fetch_openmeteo_weather(
 
 def fetch_nhdplus_hydrography(huc: str) -> tuple[list[dict], list[dict]]:
     """Query EPA NHDPlus REST service for HUC-12 catchments and stream flowlines."""
+    huc_clean = str(huc).strip()
+    if not _HUC_RE.fullmatch(huc_clean):
+        raise ValueError(f"Invalid HUC identifier '{huc}': expected 2-12 numeric digits")
     base_url = "https://watersgeo.epa.gov/arcgis/rest/services/NHDPlus/NHDPlus/MapServer"
 
     # 1. Catchments
-    where_sub = f"huc_12 LIKE '{huc}%'" if len(huc) < 12 else f"huc_12 = '{huc}'"
+    where_sub = f"huc_12 LIKE '{huc_clean}%'" if len(huc_clean) < 12 else f"huc_12 = '{huc_clean}'"
     sub_url = f"{base_url}/7/query?" + urllib.parse.urlencode({
         "where": where_sub,
         "outFields": "huc_12,hu_12_name,area_sqkm",
@@ -135,7 +197,7 @@ def fetch_nhdplus_hydrography(huc: str) -> tuple[list[dict], list[dict]]:
         sub_geojson = json.loads(resp.read().decode("utf-8"))
 
     # 2. Flowlines
-    reach_prefix = huc[:8] if len(huc) >= 8 else huc
+    reach_prefix = huc_clean[:8] if len(huc_clean) >= 8 else huc_clean
     flow_url = f"{base_url}/2/query?" + urllib.parse.urlencode({
         "where": f"reachcode LIKE '{reach_prefix}%'",
         "outFields": "gnis_name,lengthkm,slope,comid,fromnode,tonode,reachcode,streamorder",
@@ -271,6 +333,8 @@ def _parse_csv_table(path: Path) -> list[dict]:
 def resolve_domain(
     cfg: dict[str, Any],
     base_dir: Path | None,
+    allowed_root: Path | None = None,
+    allow_network: bool = True,
 ) -> tuple[list[dict] | None, list[dict] | None, list[dict] | None]:
     """Resolve subbasins, reaches, and lateral connections from config sources."""
     domain_sec = cfg.get("domain", {})
@@ -282,11 +346,13 @@ def resolve_domain(
 
     # Case B: REST NHDPlus extraction
     if domain_sec.get("source") == "nhdplus" and "huc" in domain_sec:
+        if not allow_network:
+            raise PermissionError("Network access is disabled for NHDPlus hydrography fetching")
         subbasins, reaches = fetch_nhdplus_hydrography(str(domain_sec["huc"]))
 
     # Case C: External Subbasins / Reaches Files
     if "subbasins_file" in domain_sec:
-        sub_path = _resolve_path(domain_sec["subbasins_file"], base_dir)
+        sub_path = _resolve_path(domain_sec["subbasins_file"], base_dir, allowed_root=allowed_root)
         if sub_path and sub_path.exists():
             if sub_path.suffix.lower() in [".geojson", ".json"]:
                 with open(sub_path, "r", encoding="utf-8") as f:
@@ -296,7 +362,7 @@ def resolve_domain(
                 subbasins = _parse_csv_table(sub_path)
 
     if "reaches_file" in domain_sec:
-        reach_path = _resolve_path(domain_sec["reaches_file"], base_dir)
+        reach_path = _resolve_path(domain_sec["reaches_file"], base_dir, allowed_root=allowed_root)
         if reach_path and reach_path.exists():
             if reach_path.suffix.lower() in [".geojson", ".json"]:
                 with open(reach_path, "r", encoding="utf-8") as f:
@@ -325,7 +391,7 @@ def resolve_domain(
 
     # Join optional separate land_covers_file
     if "land_covers_file" in domain_sec:
-        lc_path = _resolve_path(domain_sec["land_covers_file"], base_dir)
+        lc_path = _resolve_path(domain_sec["land_covers_file"], base_dir, allowed_root=allowed_root)
         if lc_path and lc_path.exists():
             lc_rows = _parse_csv_table(lc_path)
             lc_by_reach: dict[int, list[dict]] = {}
@@ -345,7 +411,7 @@ def resolve_domain(
 
     # Join optional separate elevation_bands_file
     if "elevation_bands_file" in domain_sec:
-        eb_path = _resolve_path(domain_sec["elevation_bands_file"], base_dir)
+        eb_path = _resolve_path(domain_sec["elevation_bands_file"], base_dir, allowed_root=allowed_root)
         if eb_path and eb_path.exists():
             eb_rows = _parse_csv_table(eb_path)
             eb_by_reach: dict[int, list[dict]] = {}
@@ -369,6 +435,8 @@ def resolve_domain(
 def load_forcings(
     cfg: dict[str, Any],
     base_dir: Path | None,
+    allowed_root: Path | None = None,
+    allow_network: bool = True,
 ) -> dict[str, Any]:
     """Load weather forcings series according to config [forcings] section."""
     f_sec = cfg.get("forcings", {})
@@ -385,6 +453,8 @@ def load_forcings(
         return {
             "precip_mm": precip,
             "temp_c": temp,
+            "temp_min": None,
+            "temp_max": None,
             "solar_rad": None,
             "vapor_press": None,
             "wind_speed": None,
@@ -394,6 +464,8 @@ def load_forcings(
         }
 
     if source == "openmeteo":
+        if not allow_network:
+            raise PermissionError("Network access is disabled for Open-Meteo weather fetching")
         lat = float(f_sec["lat"])
         lon = float(f_sec["lon"])
         start = str(f_sec["start_date"])
@@ -402,12 +474,24 @@ def load_forcings(
         weather = fetch_openmeteo_weather(lat, lon, start, end, tz)
         precip = np.array(weather["precipitation_sum"], dtype=np.float64)
         temp = np.array(weather["temperature_2m_mean"], dtype=np.float64)
+        temp_min = (
+            np.array(weather["temperature_2m_min"], dtype=np.float64)
+            if "temperature_2m_min" in weather
+            else None
+        )
+        temp_max = (
+            np.array(weather["temperature_2m_max"], dtype=np.float64)
+            if "temperature_2m_max" in weather
+            else None
+        )
         solar = np.array(weather["shortwave_radiation_sum"], dtype=np.float64) * 1e6 / 86400.0
         dates = list(weather["time"])
         months = np.array([int(d.split("-")[1]) for d in dates], dtype=np.uint8)
         return {
             "precip_mm": precip,
             "temp_c": temp,
+            "temp_min": temp_min,
+            "temp_max": temp_max,
             "solar_rad": solar,
             "vapor_press": None,
             "wind_speed": None,
@@ -421,7 +505,7 @@ def load_forcings(
             import xarray as xr
         except ImportError:
             raise ImportError("xarray is required to read NetCDF forcings. Install with `pip install xarray`.")
-        nc_path = _resolve_path(f_sec.get("path"), base_dir)
+        nc_path = _resolve_path(f_sec.get("path"), base_dir, allowed_root=allowed_root)
         if not nc_path or not nc_path.exists():
             hint = ""
             if nc_path and "utah_basin" in str(nc_path):
@@ -435,6 +519,8 @@ def load_forcings(
 
         p_data = ds[p_var]
         t_data = ds[t_var]
+        p_units = str(p_data.attrs.get("units", "")).strip().lower()
+        t_units = str(t_data.attrs.get("units", "")).strip().lower()
 
         # Spatial aggregation if 2D/3D (latitude/longitude) unless spatial/gridded
         is_grid_domain = cfg.get("domain", {}).get("type") == "grid" or "shape" in cfg.get("domain", {})
@@ -447,10 +533,12 @@ def load_forcings(
 
         p_arr = np.asarray(p_data.values, dtype=np.float64)
         t_arr = np.asarray(t_data.values, dtype=np.float64)
-        # Unit conversion if ERA5 (m -> mm, Kelvin -> Celsius)
-        if np.nanmean(p_arr) < 0.1 and np.nanmax(p_arr) < 1.0:
+        # Unit conversion driven by CF/NetCDF metadata (avoids scaling dry-season mm data by 1000x)
+        if p_units in {"m", "meter", "meters", "m/day", "m/d", "m d-1"} or (
+            p_units == "" and p_var == "tp" and np.nanmax(p_arr) < 1.0
+        ):
             p_arr *= 1000.0
-        if np.nanmean(t_arr) > 200.0:
+        if t_units in {"k", "kelvin", "degk"} or (t_units == "" and np.nanmean(t_arr) > 200.0):
             t_arr -= 273.15
 
         dates = None
@@ -471,6 +559,12 @@ def load_forcings(
         vp_arr = _extract_var(["vapor_press", "vpd", "sph", "vapor_pressure_kpa"])
         ws_arr = _extract_var(["wind_speed", "vs", "wind", "wind_speed_m_s", "si10"])
         pet_arr = _extract_var(["pet", "pet_mm", "potential_evapotranspiration"])
+        tmin_arr = _extract_var(["temp_min", "tmin", "tmmn", "temp_min_c"])
+        tmax_arr = _extract_var(["temp_max", "tmax", "tmmx", "temp_max_c"])
+        if tmin_arr is not None and np.nanmean(tmin_arr) > 200.0:
+            tmin_arr = tmin_arr - 273.15
+        if tmax_arr is not None and np.nanmean(tmax_arr) > 200.0:
+            tmax_arr = tmax_arr - 273.15
 
         months_arr = None
         if dates:
@@ -482,6 +576,8 @@ def load_forcings(
         return {
             "precip_mm": p_arr,
             "temp_c": t_arr,
+            "temp_min": tmin_arr,
+            "temp_max": tmax_arr,
             "solar_rad": solar_arr,
             "vapor_press": vp_arr,
             "wind_speed": ws_arr,
@@ -491,7 +587,7 @@ def load_forcings(
         }
 
     # Default CSV source
-    csv_path = _resolve_path(f_sec.get("path"), base_dir)
+    csv_path = _resolve_path(f_sec.get("path"), base_dir, allowed_root=allowed_root)
     if not csv_path or not csv_path.exists():
         hint = ""
         if csv_path and "utah_basin" in str(csv_path):
@@ -501,22 +597,30 @@ def load_forcings(
     col_map = f_sec.get("columns", {})
     p_col = col_map.get("precip_mm", "precip_mm")
     t_col = col_map.get("temp_c", "temp_c")
+    tmin_col = col_map.get("temp_min", "temp_min_c")
+    tmax_col = col_map.get("temp_max", "temp_max_c")
     s_col = col_map.get("solar_rad", "solar_rad")
     date_col = col_map.get("date", "date")
 
     rows = _parse_csv_table(csv_path)
-    p_list, t_list, s_list, d_list, m_list = [], [], [], [], []
+    p_list, t_list, tmin_list, tmax_list, s_list, d_list, m_list = [], [], [], [], [], [], []
 
     for r in rows:
         # Match case-insensitively if exact key not present
         r_lower = {k.lower(): v for k, v in r.items() if k}
         p_val = r.get(p_col, r_lower.get(p_col.lower(), r_lower.get("prcp", r_lower.get("precipitation", 0.0))))
         t_val = r.get(t_col, r_lower.get(t_col.lower(), r_lower.get("temp", r_lower.get("temperature", 15.0))))
+        tmin_val = r.get(tmin_col, r_lower.get(tmin_col.lower(), r_lower.get("tmin", None)))
+        tmax_val = r.get(tmax_col, r_lower.get(tmax_col.lower(), r_lower.get("tmax", None)))
         s_val = r.get(s_col, r_lower.get(s_col.lower(), None))
         d_val = r.get(date_col, r_lower.get(date_col.lower(), None))
 
         p_list.append(float(p_val or 0.0))
         t_list.append(float(t_val or 0.0))
+        if tmin_val is not None:
+            tmin_list.append(float(tmin_val))
+        if tmax_val is not None:
+            tmax_list.append(float(tmax_val))
         if s_val is not None:
             s_list.append(float(s_val))
         if d_val is not None:
@@ -530,6 +634,8 @@ def load_forcings(
     return {
         "precip_mm": np.array(p_list, dtype=np.float64),
         "temp_c": np.array(t_list, dtype=np.float64),
+        "temp_min": np.array(tmin_list, dtype=np.float64) if len(tmin_list) == len(p_list) else None,
+        "temp_max": np.array(tmax_list, dtype=np.float64) if len(tmax_list) == len(p_list) else None,
         "solar_rad": np.array(s_list, dtype=np.float64) if len(s_list) == len(p_list) else None,
         "vapor_press": None,
         "wind_speed": None,
@@ -543,6 +649,8 @@ def load_observations(
     cfg: dict[str, Any],
     base_dir: Path | None,
     forcing_dates: list[str] | None = None,
+    allowed_root: Path | None = None,
+    allow_network: bool = True,
 ) -> np.ndarray | None:
     """Load streamflow observations series from USGS NWIS or CSV."""
     obs_sec = cfg.get("observations")
@@ -552,6 +660,8 @@ def load_observations(
     source = str(obs_sec.get("source", "csv")).lower()
 
     if source == "usgs":
+        if not allow_network:
+            raise PermissionError("Network access is disabled for USGS streamflow fetching")
         site_id = str(obs_sec["site_id"])
         start = str(obs_sec["start_date"])
         end = str(obs_sec["end_date"])
@@ -561,7 +671,7 @@ def load_observations(
         return np.array(list(obs_dict.values()), dtype=np.float64)
 
     # CSV source
-    csv_path = _resolve_path(obs_sec.get("path"), base_dir)
+    csv_path = _resolve_path(obs_sec.get("path"), base_dir, allowed_root=allowed_root)
     if not csv_path or not csv_path.exists():
         return None
 
@@ -597,25 +707,29 @@ def load_observations(
 def build_from_config(
     config_or_path: str | Path | dict[str, Any],
     base_dir: Path | None = None,
+    allowed_root: Path | None = None,
+    allow_network: bool = True,
 ) -> Model:
     """Build and parameterize a drip Model instance from configuration."""
     if isinstance(config_or_path, dict):
         cfg = dict(config_or_path)
         base_dir = base_dir or cfg.get("_base_dir")
     else:
-        cfg, file_base_dir = load_config(config_or_path)
+        cfg, file_base_dir = load_config(config_or_path, allowed_root=allowed_root)
         base_dir = base_dir or file_base_dir
 
     # 1. Physics configuration
     preset = cfg.get("preset")
     ai_desc = cfg.get("ai_description")
     phys_overrides = cfg.get("physics", {})
+    effective_preset: str | None = str(preset) if preset else None
 
     if ai_desc:
         model_cfg, _ = design_model(ai_desc)
-    elif preset:
-        model_cfg = ModelConfig.from_preset(preset)
+    elif effective_preset:
+        model_cfg = ModelConfig.from_preset(effective_preset)
     else:
+        effective_preset = "vic"
         model_cfg = ModelConfig.from_preset("vic")
 
     # Apply explicit [physics] overrides
@@ -634,7 +748,7 @@ def build_from_config(
     # 3. Parameters
     params = dict(cfg.get("params", {}))
     if "params_file" in params:
-        p_path = _resolve_path(params.pop("params_file"), base_dir)
+        p_path = _resolve_path(params.pop("params_file"), base_dir, allowed_root=allowed_root)
         if p_path and p_path.exists():
             if p_path.suffix.lower() == ".json":
                 with open(p_path, "r", encoding="utf-8") as f:
@@ -659,7 +773,7 @@ def build_from_config(
             val = domain_sec[key]
             if isinstance(val, list):
                 return np.array(val, dtype=np.float64)
-            p = _resolve_path(val, base_dir)
+            p = _resolve_path(val, base_dir, allowed_root=allowed_root)
             if p:
                 if not p.exists():
                     hint = ""
@@ -667,7 +781,13 @@ def build_from_config(
                         hint = " Run 'python examples/setup_utah_basin_1km.py' to generate the dataset."
                     raise FileNotFoundError(f"Grid file '{key}' not found at: {p}.{hint}")
                 if p.suffix.lower() == ".npy":
-                    return np.load(p, allow_pickle=True)
+                    try:
+                        return np.load(p, allow_pickle=False)
+                    except ValueError as exc:
+                        raise ValueError(
+                            f"Refusing to load pickled Python objects from '{p}'. "
+                            "Save grid files with numeric or fixed-width Unicode dtypes."
+                        ) from exc
                 elif p.suffix.lower() in [".csv", ".txt"]:
                     return np.loadtxt(p, delimiter=",")
             return None
@@ -693,7 +813,7 @@ def build_from_config(
 
         reaches = None
         if "reaches_file" in domain_sec:
-            reach_path = _resolve_path(domain_sec["reaches_file"], base_dir)
+            reach_path = _resolve_path(domain_sec["reaches_file"], base_dir, allowed_root=allowed_root)
             if reach_path and reach_path.exists():
                 if reach_path.suffix.lower() in [".geojson", ".json"]:
                     with open(reach_path, "r", encoding="utf-8") as f:
@@ -714,6 +834,7 @@ def build_from_config(
             dx_m=dx_m,
             dy_m=dy_m,
             config=model_cfg,
+            preset=effective_preset,
             mask=mask,
             elevation_m=elev,
             slope=slope,
@@ -732,11 +853,16 @@ def build_from_config(
                 model.set_param(k, float(v))
         return model
 
-    subbasins, reaches, lateral = resolve_domain(cfg, base_dir)
+    subbasins, reaches, lateral = resolve_domain(
+        cfg, base_dir, allowed_root=allowed_root, allow_network=allow_network
+    )
 
     if subbasins is None:
-        # Lumped catchment model
-        model = Model(model_cfg)
+        # Lumped catchment model: preserve canonical preset soil layering and initial states
+        if effective_preset is not None:
+            model = Model.from_preset(effective_preset, config=model_cfg)
+        else:
+            model = Model(model_cfg)
         for k, v in params.items():
             if isinstance(v, (int, float)):
                 model.set_param(k, float(v))
@@ -749,6 +875,7 @@ def build_from_config(
         reaches=reaches,
         lateral_connections=lateral,
         params=params,
+        preset=effective_preset,
         custom_profiles=custom_profiles,
     )
     return model
@@ -758,18 +885,37 @@ def build_from_config(
 # 6. Pipeline Runner (Run, Calibrate, Export)
 # -----------------------------------------------------------------------------
 
-def run_from_config(config_or_path: str | Path | dict[str, Any]) -> dict[str, Any]:
+def run_from_config(
+    config_or_path: str | Path | dict[str, Any],
+    allowed_root: Path | None = None,
+    allow_network: bool = True,
+    allow_file_writes: bool = True,
+) -> dict[str, Any]:
     """Execute complete simulation or calibration workflow defined in config."""
-    cfg, base_dir = load_config(config_or_path)
+    cfg, base_dir = load_config(config_or_path, allowed_root=allowed_root)
 
-    model = build_from_config(cfg, base_dir=base_dir)
-    forcings = load_forcings(cfg, base_dir)
-    obs = load_observations(cfg, base_dir, forcing_dates=forcings.get("dates"))
+    model = build_from_config(
+        cfg, base_dir=base_dir, allowed_root=allowed_root, allow_network=allow_network
+    )
+    forcings = load_forcings(
+        cfg, base_dir, allowed_root=allowed_root, allow_network=allow_network
+    )
+    obs = load_observations(
+        cfg,
+        base_dir,
+        forcing_dates=forcings.get("dates"),
+        allowed_root=allowed_root,
+        allow_network=allow_network,
+    )
 
     p = forcings["precip_mm"]
     t = forcings["temp_c"]
     solar = forcings.get("solar_rad")
     calib_sec = cfg.get("calibration", {})
+    sim_sec = cfg.get("simulation", {})
+    sim_num_threads = (
+        int(sim_sec["num_threads"]) if sim_sec.get("num_threads") is not None else None
+    )
     best_params = None
 
     out_sec = cfg.get("output", {})
@@ -788,6 +934,11 @@ def run_from_config(config_or_path: str | Path | dict[str, Any]) -> dict[str, An
         seed = int(calib_sec.get("seed", 42))
 
         workers = int(calib_sec.get("workers", 1))
+        calib_threads = (
+            int(calib_sec["num_threads"])
+            if calib_sec.get("num_threads") is not None
+            else sim_num_threads
+        )
 
         best_params, _ = calibrate(
             model=model,
@@ -799,12 +950,16 @@ def run_from_config(config_or_path: str | Path | dict[str, Any]) -> dict[str, An
             wind_speed=forcings.get("wind_speed"),
             pet=forcings.get("pet"),
             months=forcings.get("months"),
+            temp_min=forcings.get("temp_min"),
+            temp_max=forcings.get("temp_max"),
+            timestamps=forcings.get("dates"),
             parameter_bounds=clean_bounds,
             max_evals=max_evals,
             metric=metric,
             seed=seed,
             reach_idx=int(target_reach) if target_reach is not None else None,
             workers=workers,
+            num_threads=calib_threads,
         )
 
     # Simulation run
@@ -821,6 +976,10 @@ def run_from_config(config_or_path: str | Path | dict[str, Any]) -> dict[str, An
         wind_speed=forcings.get("wind_speed"),
         pet=forcings.get("pet"),
         months=forcings.get("months"),
+        temp_min=forcings.get("temp_min"),
+        temp_max=forcings.get("temp_max"),
+        timestamps=forcings.get("dates"),
+        num_threads=sim_num_threads,
     )
 
     if target_reach is not None and "reach_streamflow_m3_s" in results:
@@ -832,8 +991,13 @@ def run_from_config(config_or_path: str | Path | dict[str, Any]) -> dict[str, An
     diagnostics = None
     if obs is not None and not np.all(np.isnan(obs)):
         diagnostics = diagnose(sim_q, obs)
+
+    has_output_paths = any(out_sec.get(k) for k in ("streamflow_csv", "params_json", "diagnostics_json"))
+    if has_output_paths and not allow_file_writes:
+        raise PermissionError("File output writes are disabled in this execution context")
+
     if out_sec.get("streamflow_csv"):
-        out_csv = _resolve_path(out_sec["streamflow_csv"], base_dir)
+        out_csv = _resolve_path(out_sec["streamflow_csv"], base_dir, allowed_root=allowed_root)
         if out_csv:
             out_csv.parent.mkdir(parents=True, exist_ok=True)
             with open(out_csv, "w", newline="", encoding="utf-8") as f:
@@ -860,14 +1024,14 @@ def run_from_config(config_or_path: str | Path | dict[str, Any]) -> dict[str, An
                     wtr.writerow(row)
 
     if out_sec.get("params_json") and best_params:
-        out_json = _resolve_path(out_sec["params_json"], base_dir)
+        out_json = _resolve_path(out_sec["params_json"], base_dir, allowed_root=allowed_root)
         if out_json:
             out_json.parent.mkdir(parents=True, exist_ok=True)
             with open(out_json, "w", encoding="utf-8") as f:
                 json.dump(best_params, f, indent=2)
 
     if out_sec.get("diagnostics_json") and diagnostics:
-        out_diag = _resolve_path(out_sec["diagnostics_json"], base_dir)
+        out_diag = _resolve_path(out_sec["diagnostics_json"], base_dir, allowed_root=allowed_root)
         if out_diag:
             out_diag.parent.mkdir(parents=True, exist_ok=True)
             with open(out_diag, "w", encoding="utf-8") as f:
