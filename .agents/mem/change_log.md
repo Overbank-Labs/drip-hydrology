@@ -6,6 +6,21 @@ All structural modifications, feature additions, and bug fixes must be recorded 
 
 ## [Unreleased / Recent Updates]
 
+### Analytical Physics Verification, Empirical Benchmark Re-Validation & Verification Docs
+- **Physics & API Fixes Surfaced by Analytical Audit**:
+  - `crates/drip-core/src/physics/et.rs`: Updated daily `PenmanMonteith` saturation vapor pressure to exact FAO-56 Eq. 12 mean $e_s = (e^\circ(T_{\max}) + e^\circ(T_{\min})) / 2$ (preserving FAO-56 Eq. 53 instantaneous $e^\circ(T)$ on sub-daily steps).
+  - `crates/drip-core/src/physics/wflow.rs` & `crates/drip-core/src/schema.rs`: Fixed inverted Feddes root-uptake $h_3(T_p)$ interpolation endpoints and schema descriptions so high evaporative demand ($T_p \ge 5\text{ mm/d}$) induces drought stress earlier ($h_{3,\text{high}} = -400\text{ cm}$) than low demand ($h_{3,\text{low}} = -800\text{ cm}$), matching Feddes (1978) and Deltares `Wflow.jl`.
+  - `python/drip/__init__.py`: Auto-enabled 2D lateral groundwater connections in `create_grid_model()` whenever `config.lateral_gw != "isolated"`, and updated `create_distributed_model(..., params=...)` to forward array/vector parameters via `model.set_params()`.
+- **Analytical Physics Verification Suite (`tests/test_physics_analytical.py`)**:
+  - Added 11 analytical tests verifying FAO-56 Penman-Monteith (Examples 17 & 18), Hargreaves + 24-hour diurnal solar integral, Priestley-Taylor, Mein-Larson implicit Green-Ampt, VIC-3L Liang et al. (1994), SWAT CN moisture scaling, Noah-MP Schaake, HBV-$\beta$, TOPMODEL saturation & baseflow, Temp-Index & 2-Layer Energy Balance Snow + albedo decay, Brooks-Corey, Mualem–van Genuchten, SWAT storage percolation, ARNO two-regime baseflow, Dupuit-Forchheimer unconfined lateral Darcy, MODFLOW RIV gaining/losing conductance, Overland & Channel Kinematic Wave Manning equilibrium, Muskingum-Cunge (Cunge 1969), Broad-Crested Weir & Submerged Orifice Level-Pool Hydraulics, and Gash (1979) canopy interception.
+- **Empirical Case Studies Re-Run & Updated**:
+  - Re-ran `examples/verify_hms_replication.py` (peak `64.34` vs `64.37 m³/s`, $r = 0.999998$, NSE `0.999995`, KGE `0.999292`, mass error `1.87e-7 m³`).
+  - Updated `examples/calibrate_utah_basin_vic_1km.py` (added true `timestamps`, geologically zoned `arno_d3` calibration over WY 2020–2022, withheld WY 2023–2024 flood validation, `--eval-only` flag, and polished scorecard layout) and `examples/verify_snotel_swe.py` (added `timestamps` and dynamic metrics), achieving out-of-sample composite validation KGE `0.553` (Upper Provo 5Y NSE `0.718` / $r=0.885$, American Fork 5Y NSE `0.758` / $r=0.924$) and 6-station independent SNOTEL SWE mean $r = 0.946$, mean NSE `0.702` (Trial Lake NSE `0.912`).
+  - Regenerated and synced `docs/assets/hms_replication_comparison.png`, `docs/assets/utah_basin_vic_1km_results.png`, and `docs/assets/utah_snotel_swe_comparison.png`.
+- **Verification Documentation Published**:
+  - Created `docs/verification/overview.md` (4-tier Verification & Validation Matrix covering every physics option, execution equivalence guarantees, 6-regime suite, and throughput benchmarks) and `docs/examples/utah-basin-snotel.md`.
+  - Updated `docs/examples/hec-hms-verification.md`, `docs/examples/paint-rock-basin.md`, `docs/index.md`, `README.md`, and `mkdocs.yml`.
+
 ### v1.0 Roadmap Implementation (Phases 1–5): Lean Packaging, Zero-Copy Performance, Operational Hydrology, Cloud Geo & Cluster Partitioning
 - **Phase 1 — Foundation, API Ergonomics & Cross-Platform `uv` CI/Release**:
   - Feature-gated `candle-core`/`candle-nn` behind optional Cargo feature `diff` in `crates/drip-core` and `crates/drip-py`, cutting lean default release binary size to ~2.2 MB and exposing `drip.HAS_DIFF` (with clear `ImportError` stub for `NeuralTrainer` when omitted).

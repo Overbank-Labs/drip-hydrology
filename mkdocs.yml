@@ -93,9 +93,11 @@ nav:
       - Model Calibration & Signatures: guides/calibration-diagnostics.md
       - Differentiable Physics & Neural Regionalization: guides/differentiable-neural.md
       - AI & Model Context Protocol (MCP): guides/ai-and-mcp.md
-  - Case Studies & Verification:
-      - Paint Rock River Basin: examples/paint-rock-basin.md
+  - Verification & Case Studies:
+      - Verification & Validation Matrix: verification/overview.md
       - USACE HEC-HMS Verification: examples/hec-hms-verification.md
+      - Utah Basin 1 km & SNOTEL Validation: examples/utah-basin-snotel.md
+      - Paint Rock River Basin: examples/paint-rock-basin.md
   - Reference:
       - Python API: reference/python-api.md
       - Physical Parameter Catalog: reference/parameter-catalog.md

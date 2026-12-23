@@ -21,6 +21,10 @@
   - Implemented classic Muskingum routing ($K, X$), inline Level-Pool reservoir routing (coupled spillway weir + orifice, and Modified Puls table), and reach flow diversions with cycle-checked DAG level sets.
   - Implemented synthetic design storm hyetographs (`drip.design_storm` for SCS Type I, IA, II, III and alternating block).
   - Validated exact mathematical equivalence against USACE HEC-HMS benchmarks ($R^2 = 1.000000$, $\text{NSE} = 0.999995$).
+- [x] **Analytical Physics Verification & Public V&V Documentation**:
+  - Added 11-test closed-form analytical physics verification suite (`tests/test_physics_analytical.py`) covering FAO-56 Penman-Monteith (Examples 17 & 18), Hargreaves + diurnal solar integral, Priestley-Taylor, Mein-Larson Green-Ampt, VIC-3L, SWAT CN, Noah-MP Schaake, HBV-$\beta$, TOPMODEL, 2-Layer Energy Balance Snow + albedo decay, Brooks-Corey, Mualem–van Genuchten, ARNO baseflow, Dupuit-Forchheimer Darcy, MODFLOW RIV conductance, Kinematic Wave, Muskingum-Cunge, Level-Pool Weir/Orifice hydraulics, and Gash Canopy.
+  - Re-validated USACE HEC-HMS and Utah 1 km Gridded VIC (WY 2020–2022 calib / WY 2023–2024 out-of-sample validation + 6-station independent NRCS SNOTEL SWE) against the updated engine.
+  - Published the public four-tier Verification & Validation Matrix (`docs/verification/overview.md`) and Utah Basin & SNOTEL case study (`docs/examples/utah-basin-snotel.md`).
 - [x] **Canonical Model Presets (`hec_hms`, `vic`, `wrf_hydro`, `swat`, `topmodel`, `hbv`)**:
   - Added `ModelPreset` enum and automated configuration of physics stages, canonical soil layering, and literature-standard parameter defaults.
   - Added specific physics: Noah-MP Schaake infiltration (`noah_mp_schaake`, `noah_refkdt`), SWAT continuous soil-water CN (`swat_curve_number`), SWAT travel-time percolation (`swat_storage_routing`), SWAT overland lag (`swat_surface_lag`, `swat_surlag`), TOPMODEL variable contributing area (`topmodel_saturation`), and HBV power-law soil routine (`hbv_beta`).

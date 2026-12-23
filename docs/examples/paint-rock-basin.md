@@ -1,6 +1,9 @@
 # Case Study: Paint Rock River Basin
 
-The Paint Rock River Basin ($1,114\ \text{km}^2$) in northern Alabama and southern Tennessee (USGS Gauge 03574500 near Woodville, AL) provides an empirical benchmark for distributed modeling in complex terrain.
+The Paint Rock River Basin ($1,114\ \text{km}^2$) in northern Alabama and southern Tennessee (USGS Gauge 03574500 near Woodville, AL) provides an empirical benchmark for distributed modeling in karst terrain.
+
+!!! note "Live-API Empirical Case Study"
+    Unlike the offline [USACE HEC-HMS](../examples/hec-hms-verification.md) and [Utah Basin & SNOTEL](../examples/utah-basin-snotel.md) benchmarks, the Paint Rock scripts fetch live Open-Meteo meteorological forcing and USGS NWIS streamflow records via REST APIs (`examples/paint_rock.toml`). For the complete automated physics verification matrix, see [Verification & Validation](../verification/overview.md).
 
 ---
 
