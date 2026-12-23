@@ -11,13 +11,17 @@ pub fn step_infiltration(
     option: InfiltrationOption,
     dt_seconds: f64,
 ) -> (f64, f64) {
-    if liquid_input_mm <= 0.0 {
+    if liquid_input_mm <= 1e-9 {
+        // Track consecutive dry period to reset event-based storm states between independent storms (>= 24 h dry)
+        state.dry_seconds += dt_seconds;
+        if state.dry_seconds >= 86400.0 {
+            state.event_precip_mm = 0.0;
+            state.initial_loss_satisfied_mm = 0.0;
+            state.green_ampt_cum_infil_mm = 0.0;
+        }
         return (0.0, 0.0);
     }
-
-    if option == InfiltrationOption::WflowSbm {
-        return crate::physics::wflow::step_wflow_infiltration(liquid_input_mm, state, params, dt_seconds);
-    }
+    state.dry_seconds = 0.0;
 
     let imp_frac = params.impervious_fraction.clamp(0.0, 1.0);
     let imp_runoff = liquid_input_mm * imp_frac;
@@ -27,14 +31,26 @@ pub fn step_infiltration(
         return (imp_runoff, 0.0);
     }
 
+    if option == InfiltrationOption::WflowSbm {
+        let (perv_ro, perv_infil) =
+            crate::physics::wflow::step_wflow_infiltration(pervious_input, state, params, dt_seconds);
+        return (imp_runoff + perv_ro, perv_infil);
+    }
+
     let mut total_porosity_mm = 0.0;
+    let mut total_fc_mm = 0.0;
+    let mut total_wp_mm = 0.0;
     let mut current_storage_mm = 0.0;
 
     for (i, &thickness_m) in params.soil_layer_thickness_m.iter().enumerate() {
         let thick_mm = thickness_m * 1000.0;
         let phi = params.soil_porosity.get(i).copied().unwrap_or(0.40);
+        let fc = params.soil_field_capacity.get(i).copied().unwrap_or(0.28);
+        let wp = params.soil_wilting_point.get(i).copied().unwrap_or(0.14);
         let theta = state.soil_moisture_fraction.get(i).copied().unwrap_or(0.20);
         total_porosity_mm += phi * thick_mm;
+        total_fc_mm += fc * thick_mm;
+        total_wp_mm += wp * thick_mm;
         current_storage_mm += theta.min(phi) * thick_mm;
     }
 
@@ -42,40 +58,56 @@ pub fn step_infiltration(
 
     let runoff = match option {
         InfiltrationOption::VicVariableInfiltration => {
+            // Liang et al. (1994) VIC-3L variable infiltration curve:
+            // W_max = total soil storage capacity, i_m = (1 + b) * W_max
             let b = params.vic_b_infilt.max(1e-4);
-            let w_max = total_porosity_mm * (1.0 + b);
-            let w = current_storage_mm.clamp(0.0, w_max * 0.9999);
+            let w_max = total_porosity_mm.max(1e-4);
+            let w = current_storage_mm.clamp(0.0, w_max);
             let i_m = (1.0 + b) * w_max;
 
-            // Point infiltration capacity corresponding to current moisture
-            let i_0 = i_m * (1.0 - (1.0 - w / w_max).powf(1.0 / (1.0 + b)));
+            let i_0 = i_m * (1.0 - (1.0 - (w / w_max).min(1.0)).powf(1.0 / (1.0 + b)));
 
             let p = pervious_input;
             if i_0 + p < i_m {
-                let term = 1.0 - (i_0 + p) / i_m;
+                let term = (1.0 - (i_0 + p) / i_m).max(0.0);
                 (p - w_max + w + w_max * term.powf(1.0 + b)).max(0.0)
             } else {
                 (p - (w_max - w)).max(0.0)
             }
         }
         InfiltrationOption::GreenAmpt => {
-            // Horton / Green-Ampt infiltration capacity
+            // Implicit cumulative Green-Ampt equation:
+            // F_new - F_prev - psi * dtheta * ln((F_new + psi*dtheta) / (F_prev + psi*dtheta)) = Ksat * dt
             let ksat_mm_s = (params.green_ampt_ksat_mm_h / 3600.0).max(1e-7);
             let suction_mm = params.green_ampt_suction_mm.max(1.0);
             let top_phi = params.soil_porosity.first().copied().unwrap_or(0.40);
             let top_theta = state.soil_moisture_fraction.first().copied().unwrap_or(0.20);
             let delta_theta = (top_phi - top_theta).clamp(0.01, top_phi);
 
-            // Cumulative infiltration estimate
-            let f_cumulative = (current_storage_mm * 0.2).max(1.0);
-            let f_cap_rate_mm_s = ksat_mm_s * (1.0 + (suction_mm * delta_theta) / f_cumulative);
-            let f_cap_mm = f_cap_rate_mm_s * dt_seconds;
+            let m = suction_mm * delta_theta;
+            let f_prev = state.green_ampt_cum_infil_mm.max(0.0);
+            let k_dt = ksat_mm_s * dt_seconds;
 
-            if pervious_input > f_cap_mm {
+            // Solve g(F) = F - f_prev - m * ln((F + m) / (f_prev + m)) - k_dt = 0 via Newton-Raphson
+            let mut f_new = f_prev + k_dt + (2.0 * k_dt * m).sqrt();
+            for _ in 0..8 {
+                let g = f_new - f_prev - m * ((f_new + m) / (f_prev + m)).ln() - k_dt;
+                if g.abs() < 1e-10 {
+                    break;
+                }
+                let dg = (f_new / (f_new + m)).max(1e-6);
+                f_new = (f_new - g / dg).max(f_prev);
+            }
+
+            let f_cap_mm = (f_new - f_prev).max(0.0);
+            let ro = if pervious_input > f_cap_mm {
                 pervious_input - f_cap_mm
             } else {
                 0.0
-            }
+            };
+            let actual_infil_est = (pervious_input - ro).min(storage_deficit_mm);
+            state.green_ampt_cum_infil_mm += actual_infil_est;
+            ro
         }
         InfiltrationOption::CurveNumber => {
             let cn = params.scs_curve_number.clamp(30.0, 99.0);
@@ -128,16 +160,18 @@ pub fn step_infiltration(
             }
         }
         InfiltrationOption::SwatCurveNumber => {
-            // SWAT soil-moisture dependent continuous curve number
+            // SWAT continuous soil-water retention scaling (Neitsch et al., 2011)
+            // CN1 (dry) and CN3 (wet) derived from CN2; retention S(SW) interpolates between S1 and S3
             let cn2 = params.scs_curve_number.clamp(35.0, 98.0);
-            let s_2 = (25400.0 / cn2) - 254.0;
-            let s_max = 1.33 * s_2;
-            let sw_frac = if total_porosity_mm > 0.0 {
-                (current_storage_mm / total_porosity_mm).clamp(0.0, 1.0)
-            } else {
-                0.5
-            };
-            let s_cur = (s_max * (1.0 - sw_frac)).max(1.0);
+            let cn1 = (cn2 - (20.0 * (100.0 - cn2)) / (100.0 - cn2 + (2.533 - 0.0636 * (100.0 - cn2)).exp()))
+                .clamp(1.0, cn2);
+            let cn3 = (cn2 * (0.00673 * (100.0 - cn2)).exp()).clamp(cn2, 99.5);
+            let s1 = (25400.0 / cn1) - 254.0;
+            let s3 = (25400.0 / cn3) - 254.0;
+
+            let avail_span = (total_porosity_mm - total_wp_mm).max(1.0);
+            let sw_frac = ((current_storage_mm - total_wp_mm) / avail_span).clamp(0.0, 1.0);
+            let s_cur = (s1 - (s1 - s3) * sw_frac).max(s3.max(1.0));
             let ia = 0.2 * s_cur;
             let p = pervious_input;
             if p > ia {
@@ -161,9 +195,9 @@ pub fn step_infiltration(
             (q_sat + q_unsat).clamp(0.0, pervious_input)
         }
         InfiltrationOption::HbvBeta => {
-            // HBV beta soil routine: dQ = P * (SM / FC)^beta
-            let sw_frac = if total_porosity_mm > 0.0 {
-                (current_storage_mm / total_porosity_mm).clamp(0.0, 1.0)
+            // HBV-96 beta soil routine: dQ = P * (SM / FC)^beta
+            let sw_frac = if total_fc_mm > 0.0 {
+                (current_storage_mm / total_fc_mm).clamp(0.0, 1.0)
             } else {
                 0.0
             };
@@ -172,16 +206,24 @@ pub fn step_infiltration(
             pervious_input * frac
         }
         InfiltrationOption::Richards1DFiniteVol => {
-            let ksat_m_s = params.soil_ksat_m_s.first().copied().unwrap_or(1e-5);
+            // 1D finite-volume Darcy-Buckingham surface boundary flux into Layer 0:
+            // q_max = K_eff * (|psi(theta_0)| / (0.5 * dz_0) + 1)
+            let ksat_mm_s = params.soil_ksat_m_s.first().copied().unwrap_or(1e-5) * 1000.0;
             let top_phi = params.soil_porosity.first().copied().unwrap_or(0.40);
+            let top_res = params.soil_residual_moisture.first().copied().unwrap_or(0.05);
             let top_theta = state.soil_moisture_fraction.first().copied().unwrap_or(0.20);
-            let top_thick_m = params.soil_layer_thickness_m.first().copied().unwrap_or(0.1);
+            let top_thick_m = params.soil_layer_thickness_m.first().copied().unwrap_or(0.1).max(0.01);
+            let lambda = params.soil_brooks_corey_lambda.first().copied().unwrap_or(0.25).max(0.05);
 
-            let s_eff = (top_theta / top_phi).clamp(0.01, 1.0);
-            // Brooks-Corey / Campbell conductivity
-            let k_theta_mm_s = ksat_m_s * 1000.0 * s_eff.powi(3);
-            let grad = (1.0 - s_eff) * (1.0 / top_thick_m) + 1.0;
-            let max_flux_mm = (k_theta_mm_s * grad * dt_seconds).max(0.1);
+            let s_eff = ((top_theta - top_res) / (top_phi - top_res).max(1e-4)).clamp(0.01, 1.0);
+            let k_theta_mm_s = ksat_mm_s * s_eff.powf((2.0 + 3.0 * lambda) / lambda);
+            // Geometric mean interface conductivity between ponded surface (Ksat) and Layer 0 node (K(theta))
+            let k_eff_mm_s = (ksat_mm_s * k_theta_mm_s).sqrt();
+            // Brooks-Corey matric suction head in meters at Layer 0 midpoint
+            let psi_m = (params.air_entry_pressure_head_cm.max(1.0) * 0.01) / s_eff.powf(1.0 / lambda);
+            let psi_capped_m = psi_m.min(10.0);
+            let grad = psi_capped_m / (0.5 * top_thick_m) + 1.0;
+            let max_flux_mm = (k_eff_mm_s * grad * dt_seconds).max(0.0);
 
             if pervious_input > max_flux_mm {
                 pervious_input - max_flux_mm

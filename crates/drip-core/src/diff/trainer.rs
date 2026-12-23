@@ -4,15 +4,37 @@ use candle_nn::{AdamW, Optimizer, ParamsAdamW, VarMap};
 use super::engine::{DiffDripModel, DIFF_PARAM_NAMES};
 use super::nn::ParameterNet;
 
-/// Compute differentiable Kling-Gupta Efficiency (KGE) loss = 1 - KGE.
+/// Compute differentiable Kling-Gupta Efficiency (KGE) loss = 1 - KGE, masking non-finite observations.
 /// Loss = sqrt((r - 1)^2 + (alpha - 1)^2 + (beta - 1)^2).
 pub fn differentiable_kge_loss(sim: &Tensor, obs: &Tensor) -> Result<Tensor> {
-    let n = sim.dim(0)? as f64;
-    let mean_s = (sim.sum_all()? / n)?;
-    let mean_o = (obs.sum_all()? / n)?;
+    let obs_vals = obs.to_vec1::<f32>()?;
+    let mut mask_vals = Vec::with_capacity(obs_vals.len());
+    let mut clean_obs = Vec::with_capacity(obs_vals.len());
+    let mut valid_count = 0usize;
+    for &v in &obs_vals {
+        if v.is_finite() {
+            mask_vals.push(1.0f32);
+            clean_obs.push(v);
+            valid_count += 1;
+        } else {
+            mask_vals.push(0.0f32);
+            clean_obs.push(0.0f32);
+        }
+    }
+    if valid_count < 2 {
+        return Tensor::zeros((), candle_core::DType::F32, sim.device());
+    }
 
-    let s_diff = sim.broadcast_sub(&mean_s)?;
-    let o_diff = obs.broadcast_sub(&mean_o)?;
+    let n = valid_count as f64;
+    let mask = Tensor::new(mask_vals.as_slice(), sim.device())?;
+    let obs_clean = Tensor::new(clean_obs.as_slice(), sim.device())?;
+    let sim_masked = sim.mul(&mask)?;
+
+    let mean_s = (sim_masked.sum_all()? / n)?;
+    let mean_o = (obs_clean.sum_all()? / n)?;
+
+    let s_diff = sim.broadcast_sub(&mean_s)?.mul(&mask)?;
+    let o_diff = obs_clean.broadcast_sub(&mean_o)?.mul(&mask)?;
 
     let cov = s_diff.mul(&o_diff)?.sum_all()?;
     let var_s = s_diff.sqr()?.sum_all()?;
@@ -102,6 +124,22 @@ impl DiffTrainer {
         epochs: usize,
         lr: f64,
     ) -> Result<Vec<f32>> {
+        if gauge_indices.len() != gauge_obs.len() || gauge_indices.len() != gauge_weights.len() {
+            return Err(candle_core::Error::Msg(format!(
+                "Mismatched gauge slice lengths: indices={}, obs={}, weights={}",
+                gauge_indices.len(),
+                gauge_obs.len(),
+                gauge_weights.len()
+            )));
+        }
+        let n_reach = self.model.network.downstream.len();
+        for &r_idx in gauge_indices {
+            if r_idx >= n_reach {
+                return Err(candle_core::Error::Msg(format!(
+                    "Gauge reach index {r_idx} out of bounds ({n_reach} reaches)"
+                )));
+            }
+        }
         let params_adam = ParamsAdamW {
             lr,
             weight_decay: 1e-4,

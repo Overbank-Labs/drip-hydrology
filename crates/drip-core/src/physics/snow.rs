@@ -24,23 +24,25 @@ pub fn step_snow(
         return (melt, 0.0, ground_liquid, glacier_melt);
     }
 
-    // 1. Accumulate fresh snowfall
+    // 1. Accumulate fresh snowfall (track if ground was previously snow-free)
+    let was_snow_free = state.swe_mm <= 1e-9;
     state.swe_mm += snow_in_mm;
 
     // 2. Snow albedo dynamics
-    if snow_in_mm > params.albedo_refresh_snow_mm {
+    if snow_in_mm > 0.0 && (was_snow_free || snow_in_mm >= params.albedo_refresh_snow_mm) {
         state.snow_albedo = params.snow_albedo_max;
-    } else {
+    } else if state.swe_mm > 0.0 {
         let decay = (-params.albedo_decay_rate * (dt_seconds / 86400.0)).exp();
         state.snow_albedo = params.snow_albedo_min
             + (state.snow_albedo - params.snow_albedo_min) * decay;
     }
 
     if state.swe_mm <= 0.0 {
-        // No snowpack exists
+        // No snowpack exists: reset albedo to fresh snow default for next snowfall
         let ground_liquid = rain_throughfall_mm + state.snow_liquid_mm;
         state.snow_liquid_mm = 0.0;
         state.snow_temp_c = forcing.temp_c.min(0.0);
+        state.snow_albedo = params.snow_albedo_max;
         return (0.0, 0.0, ground_liquid, 0.0);
     }
 
@@ -66,46 +68,59 @@ pub fn step_snow(
             melt = pot_melt.clamp(0.0, state.swe_mm);
         }
         SnowOption::EnergyBalance2Layer => {
-            // Stefan-Boltzmann constant W/(m² K⁴)
+            // Bulk snowpack energy balance (net shortwave + longwave + sensible + latent + cold content)
             let sigma = 5.670374e-8;
             let t_air_k = forcing.temp_c + 273.15;
-            let t_snow_k = (state.snow_temp_c + 273.15).min(273.15);
+            let t_snow_c = state.snow_temp_c.min(0.0);
+            let t_snow_k = t_snow_c + 273.15;
 
             // Incoming longwave radiation via Brutsaert formula
-            let ea = forcing.vapor_pressure_kpa;
-            let emissivity_air = (1.24 * (ea * 10.0 / t_air_k).powf(1.0 / 7.0)).min(1.0);
+            let ea = forcing.vapor_pressure_kpa.max(0.01);
+            let emissivity_air = (1.24 * (ea * 10.0 / t_air_k).powf(1.0 / 7.0)).clamp(0.4, 1.0);
             let lw_in = emissivity_air * sigma * t_air_k.powi(4);
             let lw_out = 0.98 * sigma * t_snow_k.powi(4);
             let sw_net = forcing.solar_rad_w_m2 * (1.0 - state.snow_albedo);
             let net_rad = sw_net + lw_in - lw_out;
 
-            // Turbulent sensible & latent heat flux approximation
+            // Turbulent sensible & latent heat flux (bulk aerodynamic transfer)
             let rho_air = 1.225; // kg/m³
             let cp_air = 1005.0; // J/(kg K)
             let c_h = 0.002; // bulk transfer coefficient
-            let sensible_flux = rho_air * cp_air * c_h * forcing.wind_speed_m_s * (forcing.temp_c - state.snow_temp_c);
+            let wind = forcing.wind_speed_m_s.max(0.0);
+            let sensible_flux = rho_air * cp_air * c_h * wind * (forcing.temp_c - t_snow_c);
 
-            // Latent heat of fusion J/kg
+            // Saturation vapor pressure over ice (kPa) and latent heat flux (W/m²)
+            let es_snow = 0.61078 * (21.875 * t_snow_c / (t_snow_c + 265.5)).exp();
+            let p_atm_kpa = 101.3 * ((293.0 - 0.0065 * params.elevation_m.clamp(-500.0, 9000.0)) / 293.0).powf(5.26);
+            let lambda_s = 2_834_000.0; // J/kg latent heat of sublimation
+            let latent_flux = rho_air * lambda_s * c_h * wind * (0.622 / p_atm_kpa) * (ea - es_snow);
+
+            // Physical sublimation mass loss when vapor gradient drives snow -> air transfer
+            if latent_flux < 0.0 && state.swe_mm > 0.0 {
+                let pot_sub = (-latent_flux * dt_seconds) / lambda_s;
+                sublimation = pot_sub.clamp(0.0, state.swe_mm);
+            }
+
+            // Latent heat of fusion J/kg; specific heat of ice J/(kg K)
             let lambda_f = 334_000.0;
+            let c_ice = 2100.0;
+            let swe_avail = (state.swe_mm - sublimation).max(0.0);
+            let total_flux_w_m2 = net_rad + sensible_flux + latent_flux;
 
-            let total_flux_w_m2 = net_rad + sensible_flux;
-
-            if total_flux_w_m2 > 0.0 && forcing.temp_c > 0.0 {
-                // Energy produces melt (1 mm of water = 1 kg/m² -> lambda_f Joules)
+            if swe_avail > 0.0 {
                 let energy_j_m2 = total_flux_w_m2 * dt_seconds;
-                let pot_melt = energy_j_m2 / lambda_f;
-                melt = pot_melt.clamp(0.0, state.swe_mm);
-                state.snow_temp_c = 0.0;
-            } else {
-                // Pack cools or warms below freezing
-                let snow_heat_capacity = 2100.0 * state.swe_mm; // J/(K m²)
-                if snow_heat_capacity > 0.0 {
-                    let d_temp = (total_flux_w_m2 * dt_seconds) / snow_heat_capacity;
-                    state.snow_temp_c = (state.snow_temp_c + d_temp).min(0.0).max(-30.0);
-                }
-                // Minor dry sublimation
-                if forcing.wind_speed_m_s > 0.5 && state.swe_mm > 0.0 {
-                    sublimation = (0.1 * dt_days).min(state.swe_mm * 0.01);
+                let heat_cap = c_ice * swe_avail;
+                let cold_content_j = heat_cap * (-t_snow_c).max(0.0);
+
+                if energy_j_m2 > cold_content_j {
+                    // Cold content satisfied; remaining positive energy melts the snowpack
+                    state.snow_temp_c = 0.0;
+                    let melt_energy = energy_j_m2 - cold_content_j;
+                    melt = (melt_energy / lambda_f).clamp(0.0, swe_avail);
+                } else {
+                    // Pack warms below freezing or cools further without melting
+                    let d_temp = energy_j_m2 / heat_cap;
+                    state.snow_temp_c = (t_snow_c + d_temp).clamp(-30.0, 0.0);
                 }
             }
         }
@@ -125,10 +140,16 @@ pub fn step_snow(
         let max_refreeze_mm = cold_content_j / 334_000.0;
         let refrozen = available_liquid.min(max_refreeze_mm);
         state.swe_mm += refrozen;
+        if state.swe_mm > 0.0 && refrozen > 0.0 {
+            let released_j = refrozen * 334_000.0;
+            let new_heat_cap = 2100.0 * state.swe_mm;
+            state.snow_temp_c = (state.snow_temp_c + released_j / new_heat_cap).min(0.0);
+        }
+        let max_liquid_post = 0.05 * state.swe_mm;
         let liquid_remaining = available_liquid - refrozen;
 
-        if liquid_remaining > max_liquid_capacity {
-            (max_liquid_capacity, liquid_remaining - max_liquid_capacity)
+        if liquid_remaining > max_liquid_post {
+            (max_liquid_post, liquid_remaining - max_liquid_post)
         } else {
             (liquid_remaining, 0.0)
         }

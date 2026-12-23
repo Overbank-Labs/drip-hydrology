@@ -201,14 +201,20 @@ impl DiffDripModel {
             let temp_t = temp_c.get(t)?;
             let dt_frac = dt / 86400.0;
 
-            // 1. Differentiable Canopy Interception & Throughfall
+            // 1. Differentiable Rain / Snow Partitioning (before liquid canopy interception)
+            let rain_gate = smooth_gate(&temp_t, 0.5, 0.8)?;
+            let rainfall = p_t.mul(&rain_gate)?;
+            let snow_frac = (1.0 - &rain_gate)?;
+            let snowfall = p_t.mul(&snow_frac)?;
+
+            // 2. Differentiable Canopy Interception & Throughfall (liquid rainfall only)
             let (canopy_s_accum, throughfall) = match self.config.canopy {
                 CanopyOption::Bucket => {
-                    smooth_bucket_step(&canopy_s, &p_t, &p_canopy_cap, 0.5)?
+                    smooth_bucket_step(&canopy_s, &rainfall, &p_canopy_cap, 0.5)?
                 }
                 CanopyOption::Rutter => {
-                    let direct_tf = (&p_t * 0.15)?;
-                    let intercepted = (&p_t * 0.85)?;
+                    let direct_tf = (&rainfall * 0.15)?;
+                    let intercepted = (&rainfall * 0.85)?;
                     let total = (&canopy_s + &intercepted)?;
                     let drain_pot = softplus(&(&total - &p_canopy_cap)?, 0.5)?;
                     let drainage = softmin(&(drain_pot * 0.70)?, &total, 0.5)?;
@@ -225,13 +231,8 @@ impl DiffDripModel {
             canopy_s = (&canopy_s_accum - &canopy_evap)?;
             let pet_rem = (&pet - &canopy_evap)?;
 
-            // 2. Differentiable Snow Accumulation & Melt
-            let snow_gate = smooth_gate(&temp_t, 0.5, 0.8)?;
-            let rain = throughfall.mul(&snow_gate)?;
-            let snow_frac = (1.0 - &snow_gate)?;
-            let snowfall = throughfall.mul(&snow_frac)?;
+            // 3. Differentiable Snow Accumulation & Melt
             let swe_accum = (&swe + &snowfall)?;
-
             let temp_diff = (&temp_t - 0.5)?;
             let melt_pot = match self.config.snow {
                 SnowOption::TempIndex => {
@@ -249,7 +250,7 @@ impl DiffDripModel {
             };
             let actual_melt = softmin(&melt_pot, &swe_accum, 0.8)?;
             swe = (&swe_accum - &actual_melt)?;
-            let liquid_in = (&rain + &actual_melt)?;
+            let liquid_in = (&throughfall + &actual_melt)?;
 
             // 3. Differentiable Infiltration & Surface Runoff
             let (surface_runoff, infil) = match self.config.infiltration {
@@ -393,14 +394,26 @@ impl DiffDripModel {
             // 6. Channel Reach Routing in Topological Level-Set Order (col 7: p_routing_k)
             let mut reach_inflows_vec =
                 vec![Tensor::zeros(1, candle_core::DType::F32, &self.device)?; n_reach];
-            let mut reach_k_vec =
-                vec![Tensor::full(0.002f32, 1, &self.device)?; n_reach];
+            let mut reach_k_sum =
+                vec![Tensor::zeros(1, candle_core::DType::F32, &self.device)?; n_reach];
+            let mut reach_k_count = vec![0usize; n_reach];
 
-            // Map HRU lateral inflows (weighted) and routing parameter to their assigned reaches
+            // Map HRU lateral inflows (weighted) and accumulate routing_k per reach
             for (hru_idx, &(reach_idx, weight)) in self.network.hru_to_reach.iter().enumerate() {
                 let hru_flow = (total_hru_q_m3_s.narrow(0, hru_idx, 1)? * weight)?;
                 reach_inflows_vec[reach_idx] = (&reach_inflows_vec[reach_idx] + &hru_flow)?;
-                reach_k_vec[reach_idx] = p_routing_k.narrow(0, hru_idx, 1)?;
+                let hru_k = p_routing_k.narrow(0, hru_idx, 1)?;
+                reach_k_sum[reach_idx] = (&reach_k_sum[reach_idx] + &hru_k)?;
+                reach_k_count[reach_idx] += 1;
+            }
+            let mean_routing_k = (p_routing_k.sum_all()? / (n_hru.max(1) as f64))?.unsqueeze(0)?;
+            let mut reach_k_vec = Vec::with_capacity(n_reach);
+            for r_idx in 0..n_reach {
+                if reach_k_count[r_idx] > 0 {
+                    reach_k_vec.push((&reach_k_sum[r_idx] / (reach_k_count[r_idx] as f64))?);
+                } else {
+                    reach_k_vec.push(mean_routing_k.clone());
+                }
             }
 
             let mut reach_outflows_vec =

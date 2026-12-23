@@ -29,7 +29,7 @@ pub fn step_baseflow(
         BaseflowOption::Arno => {
             let d1 = params.arno_d1.max(0.0);
             let d2 = params.arno_d2.clamp(0.01, 0.99);
-            let d3 = params.arno_d3.max(0.0);
+            let d3 = params.arno_d3.clamp(0.0, 1.0);
             let d4 = params.arno_d4.max(1.0);
 
             let s_frac = (current_storage_mm / max_storage_mm).clamp(0.0, 1.0);
@@ -37,7 +37,8 @@ pub fn step_baseflow(
             if s_frac <= d2 {
                 (d1 * d3 / d2) * s_frac
             } else {
-                let linear_part = (d1 * d3 / d2) * s_frac;
+                // Continuous two-regime ARNO baseflow: equals d1*d3 at s_frac=d2 and d1 at s_frac=1.0
+                let linear_part = d1 * d3;
                 let non_linear_part = d1 * (1.0 - d3) * ((s_frac - d2) / (1.0 - d2)).powf(d4);
                 linear_part + non_linear_part
             }
@@ -62,11 +63,13 @@ pub fn step_baseflow(
             k * current_storage_mm.powf(b)
         }
         BaseflowOption::WflowSbm => {
+            // Topog_SBM lateral kinematic wave discharge q (m²/day) divided by flow length L (m) -> mm/day
             let f_kv = params.f_kv_decay_m.max(0.01);
             let slope = params.slope.max(0.001);
+            let flow_len_m = params.flow_length_m.max(1.0);
             let kv0_m_d = params.soil_ksat_m_s.first().copied().unwrap_or(1e-5) * 86400.0;
             let s_frac = (current_storage_mm / max_storage_mm).clamp(0.0, 1.0);
-            (kv0_m_d * slope / f_kv) * 1000.0 * s_frac
+            (kv0_m_d * slope / (f_kv * flow_len_m)) * 1000.0 * s_frac
         }
     };
 
@@ -95,7 +98,7 @@ mod tests {
             BaseflowOption::WflowSbm,
         ] {
             let mut state = HruState {
-                soil_moisture_fraction: vec![0.30, 0.30, 0.35],
+                soil_moisture_fraction: smallvec::smallvec![0.30, 0.30, 0.35],
                 ..Default::default()
             };
             let bottom_thick_mm = params.soil_layer_thickness_m.last().unwrap() * 1000.0;

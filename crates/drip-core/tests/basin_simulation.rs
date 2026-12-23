@@ -89,6 +89,7 @@ fn test_multi_reach_basin_all_physics_conservation() {
             wind_speed_m_s: 2.0,
             pet_mm: None,
             month: None,
+            ..Default::default()
         };
         series.push(vec![f.clone(), f.clone(), f]);
     }
@@ -133,8 +134,10 @@ fn test_hec_hms_replication_full_pipeline() {
     hru0.scs_curve_number = 82.0;
     hru0.uh_lag_hours = 3.0;
 
-    // HRU 1: Initial & Constant + Clark UH
+    // HRU 1: Initial & Constant + Clark UH (per-HRU physics overrides)
     let mut hru1 = HruParams::default();
+    hru1.infiltration_override = Some(InfiltrationOption::InitialConstant);
+    hru1.transform_override = Some(TransformOption::ClarkUnitHydrograph);
     hru1.impervious_fraction = 0.15;
     hru1.initial_loss_mm = 15.0;
     hru1.constant_loss_rate_mm_h = 3.0;
@@ -202,6 +205,7 @@ fn test_hec_hms_replication_full_pipeline() {
             wind_speed_m_s: 2.0,
             pet_mm: None,
             month: None,
+            ..Default::default()
         };
         series.push(vec![f.clone(), f]);
     }

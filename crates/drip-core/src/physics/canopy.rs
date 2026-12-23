@@ -36,14 +36,14 @@ pub fn step_canopy(
             }
         }
         CanopyOption::Rutter => {
-            // Rutter model: free throughfall fraction p = 0.15
-            let free_throughfall_fraction = 0.15;
+            // Rutter model: free throughfall fraction from canopy_gap_fraction (default 0.15)
+            let free_throughfall_fraction = params.canopy_gap_fraction.clamp(0.0, 1.0);
             let direct_throughfall = rain_mm * free_throughfall_fraction;
             let intercepted = rain_mm * (1.0 - free_throughfall_fraction);
             let mut storage = current_storage_mm + intercepted;
 
             let drainage = if storage > capacity {
-                // Exponential drainage when storage exceeds capacity
+                // Exponential drainage when storage exceeds capacity (canopy_drainage_coeff in 1/h)
                 let excess = storage - capacity;
                 let k = params.canopy_drainage_coeff.max(1e-5);
                 let drain = excess * (1.0 - (-k * dt_seconds / 3600.0).exp());

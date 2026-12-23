@@ -1,4 +1,5 @@
-use crate::types::{AquiferParams, AquiferState, HruParams, HruState};
+use crate::types::{AquiferParams, AquiferState, HruParams, HruState, SoilVec};
+use smallvec::smallvec;
 
 /// Step Gash (1979) analytical rainfall interception.
 /// Calculates canopy storage capacity from LAI if provided:
@@ -318,13 +319,13 @@ pub fn step_wflow_percolation(
     state: &mut HruState,
     params: &HruParams,
     dt_seconds: f64,
-) -> (Vec<f64>, f64) {
+) -> (SoilVec, f64) {
     let num_layers = state.soil_moisture_fraction.len();
     if num_layers == 0 {
-        return (Vec::new(), infiltrated_mm);
+        return (SoilVec::new(), infiltrated_mm);
     }
 
-    let mut percolation_fluxes = vec![0.0; num_layers];
+    let mut percolation_fluxes = smallvec![0.0; num_layers];
     let mut inflow_mm = infiltrated_mm;
     let kv0_mm_s = params.soil_ksat_m_s.first().copied().unwrap_or(1e-5) * 1000.0;
     let f_kv = params.f_kv_decay_m.max(0.01);
@@ -348,15 +349,22 @@ pub fn step_wflow_percolation(
         let max_water_mm = phi * thick_mm;
         let fc_water_mm = theta_fc * thick_mm;
 
-        // Effective saturation
-        let se = ((current_water_mm / thick_mm - theta_res) / (phi - theta_res).max(1e-4)).clamp(0.0, 1.0);
+        // Sub-step nonlinear Brooks-Corey drainage (max 1-hour sub-steps)
+        let n_sub = (dt_seconds / 3600.0).ceil().clamp(1.0, 24.0) as usize;
+        let sub_dt = dt_seconds / n_sub as f64;
         let c_n = (2.0 + 3.0 * lambda) / lambda;
-        let pot_flux_mm = ksat_layer_mm_s * se.powf(c_n) * dt_seconds;
-
-        let drainable_mm = (current_water_mm - fc_water_mm).max(0.0);
-        let drain_mm = pot_flux_mm.clamp(0.0, drainable_mm);
-
-        current_water_mm -= drain_mm;
+        let mut drain_mm = 0.0;
+        for _ in 0..n_sub {
+            let drainable_mm = (current_water_mm - fc_water_mm).max(0.0);
+            if drainable_mm <= 1e-12 {
+                break;
+            }
+            let se = ((current_water_mm / thick_mm - theta_res) / (phi - theta_res).max(1e-4)).clamp(0.0, 1.0);
+            let pot_flux_mm = ksat_layer_mm_s * se.powf(c_n) * sub_dt;
+            let step_drain = pot_flux_mm.clamp(0.0, drainable_mm);
+            current_water_mm -= step_drain;
+            drain_mm += step_drain;
+        }
 
         // Overflow if layer exceeds porosity
         let overflow = if current_water_mm > max_water_mm {
@@ -420,17 +428,24 @@ pub fn step_wflow_groundwater(
         let c_max = (kv0_mm_d * dt_days).min(state.storage_mm);
         let pot_rise = c_max * c_scale;
 
-        // Limit by available pore space in bottom soil layer
+        // Limit by available pore space in bottom soil layer (volume-conserving across differing areas)
         if let Some(&last_thick_m) = hru_params.soil_layer_thickness_m.last() {
-            let last_idx = hru_state.soil_moisture_fraction.len() - 1;
-            let phi = hru_params.soil_porosity.get(last_idx).copied().unwrap_or(0.40);
-            let cur_theta = hru_state.soil_moisture_fraction[last_idx];
-            let avail_mm = (phi - cur_theta).max(0.0) * last_thick_m * 1000.0;
-            let act_rise = pot_rise.min(avail_mm).min(state.storage_mm);
+            if !hru_state.soil_moisture_fraction.is_empty() && last_thick_m > 0.0 {
+                let last_idx = hru_state.soil_moisture_fraction.len() - 1;
+                let phi = hru_params.soil_porosity.get(last_idx).copied().unwrap_or(0.40);
+                let cur_theta = hru_state.soil_moisture_fraction[last_idx];
+                let aq_area = params.area_m2.max(1.0);
+                let hru_area = hru_params.area_m2.max(1.0);
+                let avail_soil_m3 = (phi - cur_theta).max(0.0) * last_thick_m * hru_area;
+                let pot_rise_m3 = pot_rise * 1e-3 * aq_area;
+                let avail_aq_m3 = state.storage_mm * 1e-3 * aq_area;
+                let act_vol_m3 = pot_rise_m3.min(avail_soil_m3).min(avail_aq_m3);
 
-            state.storage_mm -= act_rise;
-            hru_state.soil_moisture_fraction[last_idx] += act_rise / (last_thick_m * 1000.0);
-            capillary_rise_mm = act_rise;
+                let act_rise_aq_mm = (act_vol_m3 / aq_area) * 1000.0;
+                state.storage_mm -= act_rise_aq_mm;
+                hru_state.soil_moisture_fraction[last_idx] += act_vol_m3 / (last_thick_m * hru_area);
+                capillary_rise_mm = act_rise_aq_mm;
+            }
         }
     }
 
@@ -443,44 +458,54 @@ pub fn step_wflow_groundwater(
     }
 
     // 3. Topog_SBM lateral kinematic wave baseflow discharge
+    // q_lat = (K_v0 * S0 / f_Kv) * (1 - exp(-f_Kv * z_sat)) [m²/d], divided by flow_length_m -> mm/d
     let f_kv = hru_params.f_kv_decay_m.max(0.01);
     let slope = hru_params.slope.max(0.001);
+    let flow_len_m = hru_params.flow_length_m.max(1.0);
     let kv0_m_d = hru_params.soil_ksat_m_s.first().copied().unwrap_or(1e-5) * 86400.0;
     let sat_depth_m = (z_soil_m - z_watertable_m).max(0.0);
-    let pot_baseflow_mm = ((kv0_m_d * slope / f_kv) * (1.0 - (-f_kv * sat_depth_m).exp()) * 1000.0 * dt_days)
+    let pot_baseflow_mm = ((kv0_m_d * slope / (f_kv * flow_len_m))
+        * (1.0 - (-f_kv * sat_depth_m).exp())
+        * 1000.0
+        * dt_days)
         .max(0.0);
     let baseflow_mm = pot_baseflow_mm.min(state.storage_mm);
     state.storage_mm -= baseflow_mm;
 
-    // Update groundwater head
-    state.head_m = params.ground_elevation_m - z_watertable_m;
+    // Update water table depth and groundwater head consistently after outflows
+    let final_wt_depth = (z_soil_m - (state.storage_mm * 1e-3) / theta_eff).clamp(0.0, z_soil_m);
+    hru_state.water_table_depth_m = final_wt_depth;
+    hru_state.sbm_saturated_store_mm = state.storage_mm;
+    state.head_m = params.ground_elevation_m - final_wt_depth;
 
     (baseflow_mm, capillary_rise_mm, leakage_mm)
 }
 
-/// Step water demand, non-paddy & paddy irrigation, and return flow.
-/// Returns (irrigation_applied_mm, soil_irrigation_mm, return_flow_mm, paddy_runoff_mm, paddy_evap_mm).
-/// Conserves mass strictly: init_paddy + irrigation_applied == final_paddy + soil_irrigation + paddy_runoff + paddy_evap.
+/// Step water demand, non-paddy & paddy irrigation, and return flow fractions.
+/// Returns (irrigation_applied_mm, soil_irrigation_mm, non_irrig_gross_mm, non_irrig_return_frac, paddy_runoff_mm, paddy_evap_mm).
+/// Non-irrigation demand is abstracted from basin groundwater/surface storage in the engine loop,
+/// with consumptive loss booked to `diversion_outflow_m3` and return flow routed to reaches.
+/// Conserves paddy mass strictly: init_paddy + irrigation_applied == final_paddy + soil_irrigation + paddy_runoff + paddy_evap.
 pub fn step_water_demand_and_irrigation(
     state: &mut HruState,
     params: &HruParams,
     pet_mm: f64,
     dt_seconds: f64,
-) -> (f64, f64, f64, f64, f64) {
+) -> (f64, f64, f64, f64, f64, f64) {
     let dt_days = dt_seconds / 86400.0;
     let mut irrigation_applied = 0.0;
     let mut soil_irrigation = 0.0;
-    let mut return_flow = 0.0;
     let mut paddy_runoff = 0.0;
     let mut paddy_evap = 0.0;
 
-    // 1. Non-irrigation demand & return flow
-    let gross_nonirrig = params.non_irrigation_gross_demand_mm_d * dt_days;
-    let net_nonirrig = params.non_irrigation_net_demand_mm_d * dt_days;
-    if gross_nonirrig > 0.0 {
-        let ret_frac = (1.0 - net_nonirrig / gross_nonirrig).clamp(0.0, 1.0);
-        return_flow += gross_nonirrig * ret_frac;
-    }
+    // 1. Non-irrigation demand (abstracted from basin storage in engine.rs)
+    let gross_nonirrig = (params.non_irrigation_gross_demand_mm_d * dt_days).max(0.0);
+    let net_nonirrig = (params.non_irrigation_net_demand_mm_d * dt_days).clamp(0.0, gross_nonirrig);
+    let non_irrig_ret_frac = if gross_nonirrig > 0.0 {
+        (1.0 - net_nonirrig / gross_nonirrig).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
 
     // 2. Non-paddy irrigation (triggered when root zone depleted below field capacity)
     if params.irrigation_trigger && params.paddy_h_opt_mm <= 0.0 {
@@ -522,7 +547,14 @@ pub fn step_water_demand_and_irrigation(
         }
     }
 
-    (irrigation_applied, soil_irrigation, return_flow, paddy_runoff, paddy_evap)
+    (
+        irrigation_applied,
+        soil_irrigation,
+        gross_nonirrig,
+        non_irrig_ret_frac,
+        paddy_runoff,
+        paddy_evap,
+    )
 }
 
 #[cfg(test)]
@@ -621,7 +653,7 @@ mod tests {
             ..Default::default()
         };
         let init_paddy = state.paddy_depth_mm;
-        let (irrig_applied, soil_irrig, _ret, paddy_ro, paddy_evap) =
+        let (irrig_applied, soil_irrig, _gross_nonirrig, _ret_frac, paddy_ro, paddy_evap) =
             step_water_demand_and_irrigation(&mut state, &params, 6.0, 86400.0);
         let diff = (init_paddy + irrig_applied) - (state.paddy_depth_mm + soil_irrig + paddy_ro + paddy_evap);
         assert!(diff.abs() < 1e-12, "Paddy mass imbalance: {diff}");

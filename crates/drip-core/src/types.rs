@@ -1,5 +1,9 @@
-use crate::config::RoutingOption;
+use crate::config::{InfiltrationOption, RoutingOption, TransformOption};
 use serde::{Deserialize, Serialize};
+use smallvec::{smallvec, SmallVec};
+
+/// Inline stack-allocated soil layer vector (0 heap allocations for up to 4 vertical soil layers).
+pub type SoilVec = SmallVec<[f64; 4]>;
 
 /// Weather and atmospheric forcing for a single timestep.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -20,8 +24,14 @@ pub struct Forcing {
     pub wind_speed_m_s: f64,
     /// Optional pre-computed potential evapotranspiration in mm.
     pub pet_mm: Option<f64>,
-    /// Optional calendar month (1..=12) for dynamic monthly LAI and albedo.
+    /// Optional calendar month (1..=12) for dynamic monthly LAI, albedo, and rule curves.
     pub month: Option<u8>,
+    /// Optional day of year (1.0..=366.0) for exact astronomical radiation and seasonality.
+    #[serde(default)]
+    pub day_of_year: Option<f64>,
+    /// Optional local solar hour of day [0.0, 24.0) for sub-daily diurnal radiation/ET/melt.
+    #[serde(default)]
+    pub hour_of_day: Option<f64>,
 }
 
 impl Default for Forcing {
@@ -36,6 +46,8 @@ impl Default for Forcing {
             wind_speed_m_s: 2.0,
             pet_mm: None,
             month: None,
+            day_of_year: None,
+            hour_of_day: None,
         }
     }
 }
@@ -51,7 +63,7 @@ pub struct HruParams {
     pub latitude_rad: f64,
     /// Maximum canopy storage capacity in mm.
     pub canopy_max_storage_mm: f64,
-    /// Canopy drainage exponential decay rate (Rutter model) or drain rate in 1/s.
+    /// Canopy drainage exponential decay rate (Rutter model) in 1/h.
     pub canopy_drainage_coeff: f64,
     /// Rain/Snow partitioning threshold temperature in °C.
     pub snow_t_thresh_c: f64,
@@ -76,21 +88,21 @@ pub struct HruParams {
     /// SCS Runoff Curve Number (1 - 100).
     pub scs_curve_number: f64,
     /// Thickness of each vertical soil layer in meters (length L, e.g. [0.1, 0.4, 1.0]).
-    pub soil_layer_thickness_m: Vec<f64>,
+    pub soil_layer_thickness_m: SoilVec,
     /// Saturated soil porosity per layer [m³/m³].
-    pub soil_porosity: Vec<f64>,
+    pub soil_porosity: SoilVec,
     /// Field capacity per layer [m³/m³].
-    pub soil_field_capacity: Vec<f64>,
+    pub soil_field_capacity: SoilVec,
     /// Permanent wilting point per layer [m³/m³].
-    pub soil_wilting_point: Vec<f64>,
+    pub soil_wilting_point: SoilVec,
     /// Residual soil moisture per layer [m³/m³].
-    pub soil_residual_moisture: Vec<f64>,
+    pub soil_residual_moisture: SoilVec,
     /// Saturated hydraulic conductivity per layer in m/s.
-    pub soil_ksat_m_s: Vec<f64>,
+    pub soil_ksat_m_s: SoilVec,
     /// Brooks-Corey pore size distribution index lambda per layer.
-    pub soil_brooks_corey_lambda: Vec<f64>,
+    pub soil_brooks_corey_lambda: SoilVec,
     /// Van Genuchten n parameter per layer.
-    pub soil_van_genuchten_n: Vec<f64>,
+    pub soil_van_genuchten_n: SoilVec,
     /// ARNO baseflow parameter: maximum baseflow in mm/day.
     pub arno_d1: f64,
     /// ARNO baseflow parameter: threshold storage fraction for non-linear baseflow.
@@ -128,11 +140,11 @@ pub struct HruParams {
     /// HBV infiltration shape exponent beta.
     pub hbv_beta: f64,
     /// Vertical root fraction distribution across soil layers.
-    pub root_fractions: Vec<f64>,
+    pub root_fractions: SoilVec,
     /// 12 monthly Leaf Area Index (LAI) values in m²/m² (Jan..=Dec).
-    pub monthly_lai: Vec<f64>,
+    pub monthly_lai: [f64; 12],
     /// 12 monthly surface vegetation albedo values (Jan..=Dec).
-    pub monthly_albedo: Vec<f64>,
+    pub monthly_albedo: [f64; 12],
     /// Overland flow Manning's roughness coefficient n (s / m^(1/3)).
     #[serde(default = "default_overland_manning")]
     pub overland_manning_n: f64,
@@ -259,6 +271,15 @@ pub struct HruParams {
     /// Paddy irrigation maximum water depth before runoff in mm.
     #[serde(default = "default_paddy_h_max")]
     pub paddy_h_max_mm: f64,
+    /// Air temperature offset in °C applied to forcing temperatures (e.g. elevation-band lapsing).
+    #[serde(default)]
+    pub temp_offset_c: f64,
+    /// Optional per-HRU infiltration formulation override (overrides ModelConfig.infiltration).
+    #[serde(default)]
+    pub infiltration_override: Option<InfiltrationOption>,
+    /// Optional per-HRU overland transform formulation override (overrides ModelConfig.transform).
+    #[serde(default)]
+    pub transform_override: Option<TransformOption>,
 }
 
 fn default_gash_r_bar() -> f64 { 1.0 }
@@ -325,17 +346,17 @@ impl Default for HruParams {
             green_ampt_ksat_mm_h: 10.0,
             green_ampt_suction_mm: 100.0,
             scs_curve_number: 75.0,
-            soil_layer_thickness_m: vec![0.1, 0.4, 1.0],
-            soil_porosity: vec![0.45, 0.43, 0.40],
-            soil_field_capacity: vec![0.30, 0.28, 0.26],
-            soil_wilting_point: vec![0.15, 0.14, 0.12],
-            soil_residual_moisture: vec![0.05, 0.05, 0.04],
-            soil_ksat_m_s: vec![1.5e-5, 8.0e-6, 4.0e-6],
-            soil_brooks_corey_lambda: vec![0.25, 0.25, 0.25],
-            soil_van_genuchten_n: vec![1.5, 1.45, 1.4],
+            soil_layer_thickness_m: smallvec![0.1, 0.4, 1.0],
+            soil_porosity: smallvec![0.45, 0.43, 0.40],
+            soil_field_capacity: smallvec![0.30, 0.28, 0.26],
+            soil_wilting_point: smallvec![0.15, 0.14, 0.12],
+            soil_residual_moisture: smallvec![0.05, 0.05, 0.04],
+            soil_ksat_m_s: smallvec![1.5e-5, 8.0e-6, 4.0e-6],
+            soil_brooks_corey_lambda: smallvec![0.25, 0.25, 0.25],
+            soil_van_genuchten_n: smallvec![1.5, 1.45, 1.4],
             arno_d1: 15.0,
             arno_d2: 0.6,
-            arno_d3: 1.0,
+            arno_d3: 0.2,
             arno_d4: 2.0,
             topmodel_ln_te: 3.0,
             topmodel_m: 0.03,
@@ -351,9 +372,9 @@ impl Default for HruParams {
             noah_refkdt: 3.0,
             swat_surlag: 4.0,
             hbv_beta: 2.0,
-            root_fractions: vec![0.5, 0.3, 0.2],
-            monthly_lai: vec![2.0; 12],
-            monthly_albedo: vec![0.18; 12],
+            root_fractions: smallvec![0.5, 0.3, 0.2],
+            monthly_lai: [2.0; 12],
+            monthly_albedo: [0.18; 12],
             overland_manning_n: 0.15,
             slope: 0.01,
             flow_length_m: 1000.0,
@@ -396,6 +417,9 @@ impl Default for HruParams {
             paddy_h_min_mm: 20.0,
             paddy_h_opt_mm: 50.0,
             paddy_h_max_mm: 80.0,
+            temp_offset_c: 0.0,
+            infiltration_override: None,
+            transform_override: None,
         }
     }
 }
@@ -414,7 +438,7 @@ pub struct HruState {
     /// Snow surface albedo [0, 1].
     pub snow_albedo: f64,
     /// Volumetric soil moisture fraction per layer [m³/m³].
-    pub soil_moisture_fraction: Vec<f64>,
+    pub soil_moisture_fraction: SoilVec,
     /// Accumulated initial loss satisfied so far in mm.
     pub initial_loss_satisfied_mm: f64,
     /// Accumulated event precipitation in mm (for continuous SCS Curve Number).
@@ -438,6 +462,12 @@ pub struct HruState {
     /// Current SBM saturated zone storage in mm.
     #[serde(default)]
     pub sbm_saturated_store_mm: f64,
+    /// Consecutive dry duration in seconds (for inter-event Curve Number / InitialConstant / Green-Ampt reset).
+    #[serde(default)]
+    pub dry_seconds: f64,
+    /// Cumulative storm infiltration depth F(t) in mm for Green-Ampt wetting front tracking.
+    #[serde(default)]
+    pub green_ampt_cum_infil_mm: f64,
 }
 
 impl Default for HruState {
@@ -448,7 +478,7 @@ impl Default for HruState {
             snow_liquid_mm: 0.0,
             snow_temp_c: 0.0,
             snow_albedo: 0.80,
-            soil_moisture_fraction: vec![0.25, 0.25, 0.25],
+            soil_moisture_fraction: smallvec![0.25, 0.25, 0.25],
             initial_loss_satisfied_mm: 0.0,
             event_precip_mm: 0.0,
             overland_storage_mm: 0.0,
@@ -458,6 +488,8 @@ impl Default for HruState {
             paddy_depth_mm: 0.0,
             water_table_depth_m: 2.0,
             sbm_saturated_store_mm: 0.0,
+            dry_seconds: 0.0,
+            green_ampt_cum_infil_mm: 0.0,
         }
     }
 }
@@ -478,7 +510,7 @@ pub struct HruFluxes {
     pub transformed_runoff_mm: f64,
     pub overland_flow_mm: f64,
     pub runon_mm: f64,
-    pub percolation_mm: Vec<f64>,
+    pub percolation_mm: SoilVec,
     pub interflow_mm: f64,
     pub deep_recharge_mm: f64,
     pub water_balance_error_mm: f64,
@@ -632,6 +664,18 @@ pub struct ReachParams {
     pub reservoir_storage_table_m3: Vec<f64>,
     /// Optional reservoir storage-discharge elevation-outflow table in m³/s.
     pub reservoir_outflow_table_m3_s: Vec<f64>,
+    /// Minimum environmental release flow for managed reservoirs in m³/s.
+    #[serde(default)]
+    pub reservoir_min_release_m3_s: f64,
+    /// Maximum gated release capacity for rule-curve reservoirs in m³/s (`0` = uncapped).
+    #[serde(default)]
+    pub reservoir_max_release_m3_s: f64,
+    /// Optional 12-month seasonal target storage guide curve in m³ (Jan..=Dec).
+    #[serde(default)]
+    pub reservoir_target_storage_m3: Vec<f64>,
+    /// When true, apply direct precipitation and open-water evaporation over `reservoir_area_m2`.
+    #[serde(default)]
+    pub reservoir_direct_atmosphere: bool,
     /// Diversion downstream target reach index (None = diverts out of watershed domain).
     pub diversion_target_reach: Option<usize>,
     /// Flow threshold above which diversion begins in m³/s.
@@ -667,6 +711,10 @@ impl Default for ReachParams {
             orifice_center_elev_m: 486.0,
             reservoir_storage_table_m3: Vec::new(),
             reservoir_outflow_table_m3_s: Vec::new(),
+            reservoir_min_release_m3_s: 0.0,
+            reservoir_max_release_m3_s: 0.0,
+            reservoir_target_storage_m3: Vec::new(),
+            reservoir_direct_atmosphere: false,
             diversion_target_reach: None,
             diversion_threshold_m3_s: 0.0,
             diversion_fraction: 0.0,

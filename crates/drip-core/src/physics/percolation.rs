@@ -1,5 +1,6 @@
 use crate::config::PercolationOption;
-use crate::types::{HruParams, HruState};
+use crate::types::{HruParams, HruState, SoilVec};
+use smallvec::smallvec;
 
 /// Step vertical unsaturated soil percolation through the soil profile.
 /// Infiltrated water enters layer 0; drainage from layer L-1 becomes deep groundwater recharge.
@@ -11,17 +12,17 @@ pub fn step_percolation(
     params: &HruParams,
     option: PercolationOption,
     dt_seconds: f64,
-) -> (Vec<f64>, f64) {
+) -> (SoilVec, f64) {
     if option == PercolationOption::WflowSbm {
         return crate::physics::wflow::step_wflow_percolation(infiltrated_mm, state, params, dt_seconds);
     }
 
     let num_layers = state.soil_moisture_fraction.len();
     if num_layers == 0 {
-        return (Vec::new(), infiltrated_mm);
+        return (SoilVec::new(), infiltrated_mm);
     }
 
-    let mut percolation_fluxes = vec![0.0; num_layers];
+    let mut percolation_fluxes = smallvec![0.0; num_layers];
     let mut inflow_mm = infiltrated_mm;
 
     for i in 0..num_layers {
@@ -34,39 +35,75 @@ pub fn step_percolation(
         // Add inflow to this layer
         let mut current_water_mm = state.soil_moisture_fraction[i] * thickness_mm + inflow_mm;
         let max_water_mm = phi * thickness_mm;
+        let fc_water_mm = theta_fc * thickness_mm;
 
-        // Drainage calculation
-        let se = ((current_water_mm / thickness_mm - theta_res) / (phi - theta_res).max(1e-4)).clamp(0.0, 1.0);
+        let total_drain_mm = match option {
+            PercolationOption::BrooksCorey | PercolationOption::VanGenuchten => {
+                // Sub-step nonlinear hydraulic conductivity drainage (max 1-hour sub-steps)
+                let n_sub = (dt_seconds / 3600.0).ceil().clamp(1.0, 24.0) as usize;
+                let sub_dt = dt_seconds / n_sub as f64;
+                let mut accum_drain = 0.0;
 
-        let drain_rate_mm_s = match option {
-            PercolationOption::BrooksCorey => {
-                let lambda = params.soil_brooks_corey_lambda.get(i).copied().unwrap_or(0.25).max(0.01);
-                let exponent = (2.0 + 3.0 * lambda) / lambda;
-                ksat_mm_s * se.powf(exponent)
-            }
-            PercolationOption::VanGenuchten => {
-                let n = params.soil_van_genuchten_n.get(i).copied().unwrap_or(1.5).max(1.05);
-                let m = 1.0 - 1.0 / n;
-                let term = (1.0 - (1.0 - se.powf(1.0 / m)).powf(m)).max(0.0);
-                ksat_mm_s * se.sqrt() * term.powi(2)
+                for _ in 0..n_sub {
+                    let drainable_mm = (current_water_mm - fc_water_mm).max(0.0);
+                    if drainable_mm <= 1e-12 {
+                        break;
+                    }
+                    let se = ((current_water_mm / thickness_mm - theta_res)
+                        / (phi - theta_res).max(1e-4))
+                    .clamp(0.0, 1.0);
+                    let drain_rate_mm_s = match option {
+                        PercolationOption::BrooksCorey => {
+                            let lambda = params
+                                .soil_brooks_corey_lambda
+                                .get(i)
+                                .copied()
+                                .unwrap_or(0.25)
+                                .max(0.01);
+                            let exponent = (2.0 + 3.0 * lambda) / lambda;
+                            ksat_mm_s * se.powf(exponent)
+                        }
+                        PercolationOption::VanGenuchten => {
+                            let n = params
+                                .soil_van_genuchten_n
+                                .get(i)
+                                .copied()
+                                .unwrap_or(1.5)
+                                .max(1.05);
+                            let m = 1.0 - 1.0 / n;
+                            let term = (1.0 - (1.0 - se.powf(1.0 / m)).powf(m)).max(0.0);
+                            ksat_mm_s * se.sqrt() * term.powi(2)
+                        }
+                        _ => unreachable!(),
+                    };
+                    let step_drain = (drain_rate_mm_s * sub_dt).clamp(0.0, drainable_mm);
+                    current_water_mm -= step_drain;
+                    accum_drain += step_drain;
+                }
+                accum_drain
             }
             PercolationOption::LinearBucket => {
-                let fc_water_mm = theta_fc * thickness_mm;
-                if current_water_mm > fc_water_mm {
-                    let k = (ksat_mm_s * 0.1).max(1e-6);
-                    k * (current_water_mm - fc_water_mm) / thickness_mm
+                let drainable_mm = (current_water_mm - fc_water_mm).max(0.0);
+                if drainable_mm > 0.0 {
+                    let k_drain = (ksat_mm_s * 0.1 / thickness_mm.max(1.0)).max(1e-7);
+                    let frac = 1.0 - (-k_drain * dt_seconds).exp();
+                    let drain = (drainable_mm * frac).clamp(0.0, drainable_mm);
+                    current_water_mm -= drain;
+                    drain
                 } else {
                     0.0
                 }
             }
             PercolationOption::SwatStorageRouting => {
                 // SWAT travel time percolation: perc = (SW - FC) * (1 - exp(-dt / TT))
-                let fc_water_mm = theta_fc * thickness_mm;
-                if current_water_mm > fc_water_mm {
+                let drainable_mm = (current_water_mm - fc_water_mm).max(0.0);
+                if drainable_mm > 0.0 {
                     let drainable_porosity = (phi - theta_fc).max(0.01);
                     let tt_sec = (drainable_porosity * thickness_mm / ksat_mm_s.max(1e-6)).max(10.0);
                     let frac = 1.0 - (-dt_seconds / tt_sec).exp();
-                    frac * (current_water_mm - fc_water_mm) / dt_seconds
+                    let drain = (frac * drainable_mm).clamp(0.0, drainable_mm);
+                    current_water_mm -= drain;
+                    drain
                 } else {
                     0.0
                 }
@@ -74,21 +111,13 @@ pub fn step_percolation(
             PercolationOption::WflowSbm => unreachable!(),
         };
 
-        let potential_drain_mm = drain_rate_mm_s * dt_seconds;
-        // Water can only drain down to field capacity under gravity
-        let fc_water_mm = theta_fc * thickness_mm;
-        let drainable_mm = (current_water_mm - fc_water_mm).max(0.0);
-        let drain_mm = potential_drain_mm.clamp(0.0, drainable_mm);
-
-        current_water_mm -= drain_mm;
-
         // Check if layer still overflows max porosity
         if current_water_mm > max_water_mm {
             let overflow = current_water_mm - max_water_mm;
             current_water_mm = max_water_mm;
-            percolation_fluxes[i] = drain_mm + overflow;
+            percolation_fluxes[i] = total_drain_mm + overflow;
         } else {
-            percolation_fluxes[i] = drain_mm;
+            percolation_fluxes[i] = total_drain_mm;
         }
 
         state.soil_moisture_fraction[i] = (current_water_mm / thickness_mm).clamp(0.0, phi);
@@ -116,7 +145,7 @@ mod tests {
             PercolationOption::WflowSbm,
         ] {
             let mut state = HruState {
-                soil_moisture_fraction: vec![0.35, 0.30, 0.25],
+                soil_moisture_fraction: smallvec![0.35, 0.30, 0.25],
                 ..Default::default()
             };
 

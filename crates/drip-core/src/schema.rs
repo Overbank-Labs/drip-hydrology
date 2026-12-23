@@ -1,5 +1,46 @@
-use crate::types::{AquiferParams, HruParams, ReachParams};
+use crate::types::{AquiferParams, HruParams, ReachParams, SoilVec};
 use serde::{Deserialize, Serialize};
+use smallvec::smallvec;
+
+trait VecParamField {
+    fn assign_broadcast(&mut self, val: f64, fallback_len: usize);
+    fn assign_vec(&mut self, values: Vec<f64>) -> Result<(), String>;
+}
+
+impl VecParamField for Vec<f64> {
+    fn assign_broadcast(&mut self, val: f64, fallback_len: usize) {
+        let n = self.len().max(fallback_len).max(1);
+        *self = vec![val; n];
+    }
+    fn assign_vec(&mut self, values: Vec<f64>) -> Result<(), String> {
+        *self = values;
+        Ok(())
+    }
+}
+
+impl VecParamField for SoilVec {
+    fn assign_broadcast(&mut self, val: f64, fallback_len: usize) {
+        let n = self.len().max(fallback_len).max(1);
+        *self = smallvec![val; n];
+    }
+    fn assign_vec(&mut self, values: Vec<f64>) -> Result<(), String> {
+        *self = SoilVec::from_vec(values);
+        Ok(())
+    }
+}
+
+impl VecParamField for [f64; 12] {
+    fn assign_broadcast(&mut self, val: f64, _fallback_len: usize) {
+        *self = [val; 12];
+    }
+    fn assign_vec(&mut self, values: Vec<f64>) -> Result<(), String> {
+        if values.len() != 12 {
+            return Err(format!("Expected exactly 12 monthly values, got {}", values.len()));
+        }
+        self.copy_from_slice(&values);
+        Ok(())
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ParameterMeta {
@@ -235,8 +276,8 @@ pub fn validate_params(
     aquifer: &AquiferParams,
     reach: &ReachParams,
 ) -> Result<(), String> {
-    if hru.area_m2 <= 0.0 {
-        return Err("HRU area_m2 must be positive".to_string());
+    if !hru.area_m2.is_finite() || hru.area_m2 <= 0.0 {
+        return Err("HRU area_m2 must be finite and positive".to_string());
     }
     if hru.soil_layer_thickness_m.is_empty() {
         return Err("HRU must have at least one soil layer".to_string());
@@ -245,27 +286,40 @@ pub fn validate_params(
     let n = hru.soil_layer_thickness_m.len();
     for i in 0..n {
         let thick = hru.soil_layer_thickness_m[i];
-        if thick <= 0.0 {
-            return Err(format!("Soil layer {i} thickness must be positive"));
+        if !thick.is_finite() || thick <= 0.0 {
+            return Err(format!("Soil layer {i} thickness must be finite and positive"));
         }
         let phi = hru.soil_porosity.get(i).copied().unwrap_or(0.40);
         let fc = hru.soil_field_capacity.get(i).copied().unwrap_or(0.25);
         let wp = hru.soil_wilting_point.get(i).copied().unwrap_or(0.15);
         let res = hru.soil_residual_moisture.get(i).copied().unwrap_or(0.05);
 
-        if !(res <= wp && wp <= fc && fc <= phi) {
+        if !(res.is_finite() && wp.is_finite() && fc.is_finite() && phi.is_finite())
+            || !(0.0 <= res && res <= wp && wp <= fc && fc <= phi && phi <= 1.0)
+        {
             return Err(format!(
-                "Soil moisture constraints violated in layer {i}: expected residual({res}) <= wilting({wp}) <= field_capacity({fc}) <= porosity({phi})"
+                "Soil moisture constraints violated in layer {i}: expected 0 <= residual({res}) <= wilting({wp}) <= field_capacity({fc}) <= porosity({phi}) <= 1"
             ));
         }
     }
 
-    if aquifer.specific_yield <= 0.0 || aquifer.specific_yield >= 1.0 {
+    if !aquifer.area_m2.is_finite() || aquifer.area_m2 <= 0.0 {
+        return Err("Aquifer area_m2 must be finite and positive".to_string());
+    }
+    if !aquifer.specific_yield.is_finite() || aquifer.specific_yield <= 0.0 || aquifer.specific_yield >= 1.0 {
         return Err("Aquifer specific_yield must be between 0 and 1".to_string());
     }
 
-    if reach.length_m <= 0.0 || reach.slope <= 0.0 || reach.bottom_width_m <= 0.0 {
-        return Err("Reach geometry (length, slope, bottom_width) must be strictly positive".to_string());
+    if !reach.length_m.is_finite()
+        || !reach.slope.is_finite()
+        || !reach.bottom_width_m.is_finite()
+        || !reach.manning_n.is_finite()
+        || reach.length_m <= 0.0
+        || reach.slope <= 0.0
+        || reach.bottom_width_m <= 0.0
+        || reach.manning_n <= 0.0
+    {
+        return Err("Reach geometry (length, slope, bottom_width, manning_n) must be finite and strictly positive".to_string());
     }
 
     Ok(())
@@ -284,7 +338,7 @@ macro_rules! for_each_hru_f64_param {
         $m!(elevation_m, "elevation_m", "hru", "Mean elevation above sea level", "m", -500.0, 9000.0, 500.0);
         $m!(latitude_rad, "latitude_rad", "hru", "Latitude in radians", "rad", -1.57, 1.57, 0.785);
         $m!(canopy_max_storage_mm, "canopy_max_storage_mm", "canopy", "Maximum water storage capacity of the vegetation canopy", "mm", 0.0, 20.0, 2.0);
-        $m!(canopy_drainage_coeff, "canopy_drainage_coeff", "canopy", "Canopy drainage decay rate", "1/s", 0.0, 1.0, 0.05);
+        $m!(canopy_drainage_coeff, "canopy_drainage_coeff", "canopy", "Canopy drainage decay rate", "1/h", 0.0, 1.0, 0.05);
         $m!(snow_t_thresh_c, "snow_t_thresh_c", "snow", "Threshold temperature for rain/snow separation", "°C", -5.0, 5.0, 0.5);
         $m!(snow_melt_factor_mm_c_d, "snow_melt_factor_mm_c_d", "snow", "Degree-day snowmelt factor", "mm/(°C·day)", 0.5, 15.0, 3.5);
         $m!(snow_melt_factor_rad, "snow_melt_factor_rad", "snow", "Radiation snowmelt coefficient", "mm/(W/m²·day)", 0.0, 0.2, 0.015);
@@ -298,7 +352,7 @@ macro_rules! for_each_hru_f64_param {
         $m!(scs_curve_number, "scs_curve_number", "infiltration", "SCS runoff curve number", "dimensionless", 30.0, 98.0, 75.0);
         $m!(arno_d1, "arno_d1", "baseflow", "ARNO maximum baseflow rate", "mm/day", 0.0, 100.0, 15.0);
         $m!(arno_d2, "arno_d2", "baseflow", "ARNO threshold storage fraction", "fraction", 0.05, 0.99, 0.6);
-        $m!(arno_d3, "arno_d3", "baseflow", "ARNO linear baseflow fraction", "fraction", 0.0, 1.0, 1.0);
+        $m!(arno_d3, "arno_d3", "baseflow", "ARNO linear baseflow fraction", "fraction", 0.0, 1.0, 0.2);
         $m!(arno_d4, "arno_d4", "baseflow", "ARNO nonlinear baseflow exponent", "dimensionless", 1.0, 5.0, 2.0);
         $m!(topmodel_ln_te, "topmodel_ln_te", "baseflow", "TOPMODEL effective lateral transmissivity ln(Te)", "ln(m²/h)", -5.0, 10.0, 3.0);
         $m!(topmodel_m, "topmodel_m", "infiltration", "TOPMODEL exponential decay scaling parameter m", "m", 0.001, 0.5, 0.03);
@@ -352,6 +406,7 @@ macro_rules! for_each_hru_f64_param {
         $m!(paddy_h_min_mm, "paddy_h_min_mm", "infiltration", "Paddy minimum ponding depth", "mm", 0.0, 500.0, 20.0);
         $m!(paddy_h_opt_mm, "paddy_h_opt_mm", "infiltration", "Paddy optimal ponding depth", "mm", 0.0, 500.0, 50.0);
         $m!(paddy_h_max_mm, "paddy_h_max_mm", "infiltration", "Paddy spillway maximum ponding depth", "mm", 0.0, 500.0, 80.0);
+        $m!(temp_offset_c, "temp_offset_c", "hru", "Air temperature lapse offset for elevation bands", "°C", -30.0, 30.0, 0.0);
     };
 }
 
@@ -416,6 +471,8 @@ macro_rules! for_each_reach_f64_param {
         $m!(orifice_coeff, "orifice_coeff", "routing", "Orifice low-flow outlet discharge coefficient", "dimensionless", 0.1, 1.0, 0.6);
         $m!(orifice_area_m2, "orifice_area_m2", "routing", "Orifice outlet cross-sectional area", "m²", 0.0, 500.0, 1.0);
         $m!(orifice_center_elev_m, "orifice_center_elev_m", "routing", "Orifice center elevation", "m", -500.0, 9000.0, 486.0);
+        $m!(reservoir_min_release_m3_s, "reservoir_min_release_m3_s", "routing", "Minimum environmental reservoir release flow", "m³/s", 0.0, 10_000.0, 0.0);
+        $m!(reservoir_max_release_m3_s, "reservoir_max_release_m3_s", "routing", "Maximum gated reservoir release capacity (0 = uncapped)", "m³/s", 0.0, 100_000.0, 0.0);
         $m!(diversion_threshold_m3_s, "diversion_threshold_m3_s", "routing", "Flow threshold above which diversion begins", "m³/s", 0.0, 10_000.0, 0.0);
         $m!(diversion_fraction, "diversion_fraction", "routing", "Fraction of excess flow diverted", "fraction", 0.0, 1.0, 0.0);
         $m!(diversion_max_m3_s, "diversion_max_m3_s", "routing", "Maximum diversion capacity rate", "m³/s", 0.0, 10_000.0, 0.0);
@@ -428,6 +485,7 @@ macro_rules! for_each_reach_vec_param {
         $m!(unit_hydrograph_weights, "unit_hydrograph_weights", "routing", "Reach impulse-response convolution weights", "fraction", 0.0, 1.0, 0.33);
         $m!(reservoir_storage_table_m3, "reservoir_storage_table_m3", "routing", "Modified Puls storage table values", "m³", 0.0, 1e10, 0.0);
         $m!(reservoir_outflow_table_m3_s, "reservoir_outflow_table_m3_s", "routing", "Modified Puls outflow table values", "m³/s", 0.0, 1e5, 0.0);
+        $m!(reservoir_target_storage_m3, "reservoir_target_storage_m3", "routing", "12-month seasonal reservoir target storage guide curve", "m³", 0.0, 1e12, 0.0);
     };
 }
 
@@ -488,15 +546,6 @@ fn reach_parameter_catalog() -> Vec<ParameterMeta> {
     }
     for_each_reach_f64_param!(push_meta);
     out.push(ParameterMeta {
-        name: "slope".to_string(),
-        component: "routing".to_string(),
-        description: "Channel longitudinal bed slope".to_string(),
-        unit: "m/m".to_string(),
-        min: 1e-5,
-        max: 0.20,
-        default: 0.001,
-    });
-    out.push(ParameterMeta {
         name: "lag_steps".to_string(),
         component: "routing".to_string(),
         description: "Lumped lag in timesteps".to_string(),
@@ -521,6 +570,23 @@ pub fn valid_hru_param_names() -> Vec<&'static str> {
     for_each_hru_bool_param!(push_name);
     for_each_hru_vec_param!(push_name);
     names
+}
+
+/// Returns true if `name` is a per-HRU or per-reach vector parameter (e.g. soil layers, monthly LAI, reservoir tables).
+pub fn is_vector_param_name(name: &str) -> bool {
+    if matches!(name, "lai" | "albedo") {
+        return true;
+    }
+    macro_rules! check_vec {
+        ($field:ident, $pname:expr, $comp:expr, $desc:expr, $unit:expr, $min:expr, $max:expr, $def:expr) => {
+            if name == $pname {
+                return true;
+            }
+        };
+    }
+    for_each_hru_vec_param!(check_vec);
+    for_each_reach_vec_param!(check_vec);
+    false
 }
 
 impl HruParams {
@@ -554,12 +620,8 @@ impl HruParams {
         macro_rules! set_vec_bcast {
             ($field:ident, $pname:expr, $comp:expr, $desc:expr, $unit:expr, $min:expr, $max:expr, $def:expr) => {
                 if canon == $pname {
-                    let n = if $pname == "monthly_lai" || $pname == "monthly_albedo" {
-                        12
-                    } else {
-                        self.$field.len().max(self.soil_layer_thickness_m.len()).max(1)
-                    };
-                    self.$field = vec![val; n];
+                    let fallback = self.soil_layer_thickness_m.len();
+                    self.$field.assign_broadcast(val, fallback);
                     return true;
                 }
             };
@@ -616,7 +678,7 @@ impl HruParams {
         macro_rules! set_vec {
             ($field:ident, $pname:expr, $comp:expr, $desc:expr, $unit:expr, $min:expr, $max:expr, $def:expr) => {
                 if canon == $pname {
-                    self.$field = values;
+                    self.$field.assign_vec(values)?;
                     return Ok(true);
                 }
             };
@@ -664,6 +726,10 @@ impl ReachParams {
             self.lag_steps = val.max(0.0) as usize;
             return true;
         }
+        if canon == "reservoir_direct_atmosphere" {
+            self.reservoir_direct_atmosphere = val != 0.0;
+            return true;
+        }
         macro_rules! set_f64 {
             ($field:ident, $pname:expr, $comp:expr, $desc:expr, $unit:expr, $min:expr, $max:expr, $def:expr) => {
                 if canon == $pname {
@@ -684,6 +750,9 @@ impl ReachParams {
         };
         if canon == "lag_steps" {
             return Some(self.lag_steps as f64);
+        }
+        if canon == "reservoir_direct_atmosphere" {
+            return Some(if self.reservoir_direct_atmosphere { 1.0 } else { 0.0 });
         }
         macro_rules! get_f64 {
             ($field:ident, $pname:expr, $comp:expr, $desc:expr, $unit:expr, $min:expr, $max:expr, $def:expr) => {
