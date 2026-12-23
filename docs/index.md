@@ -2,7 +2,7 @@
 
 Modular, physically-based hydrology engine written in Rust with Python bindings.
 
-Hydrological modeling often forces a trade-off: fast conceptual models with coarse approximations, or distributed physics models that are slow and difficult to configure. `drip` provides a modular playground where you can configure individual physical processes (canopy interception, snowpack energy balance, infiltration, vadose percolation, groundwater aquifers, 2D lateral Darcy flow, and river network routing) per subbasin or Hydrologic Response Unit (HRU).
+Hydrological modeling often forces a trade-off: fast conceptual models with coarse approximations, or distributed physics models that are slow and difficult to configure. `drip` provides a modular playground where you can configure twelve physical processes across a watershed—with per-HRU overrides for infiltration and overland transform, and per-reach overrides for channel/reservoir routing.
 
 The numerical core is written in Rust to guarantee thread safety and strict mass conservation ($\Delta S = P - \text{ET} - Q_{\text{out}} \pm \epsilon$). Simulation routines release Python's GIL, allowing calibration loops and ensemble simulations to scale across available CPU cores.
 
@@ -56,7 +56,8 @@ flowchart TD
     - **USDA SWAT**: Moisture-dependent Curve Number, travel-time percolation, and surface runoff lag.
     - **TOPMODEL**: Topographic index distributions and exponential subsurface baseflow.
     - **SMHI HBV-96**: Beta soil routine and reservoir routing.
-- **Topological Routing (DAG)**: River networks are represented as Directed Acyclic Graphs. Reach routing is resolved through topological level sets, enabling concurrent computation of independent tributaries.
+- **Topological Routing (DAG)**: River networks are represented as Directed Acyclic Graphs sorted into topological level sets via Kahn's algorithm, ensuring upstream inflows are resolved before downstream confluences.
+- **Multi-Core & Cluster Parallelism**: Single simulations parallelize across CPU cores inside Rust via Rayon (independent HRU columns, D8 overland level-set waves, aquifer columns, lateral Darcy edges, and reach DAG level sets) with bit-for-bit determinism. Native `model.run_batch()` executes parameter ensembles across cores sharing zero-copy forcing arrays, `drip.set_num_threads()` / `num_threads` prevents oversubscription, and full `pickle` support on `Model` and `ModelConfig` enables distributed execution on Dask, Ray, PySpark, and `multiprocessing` clusters.
 - **Mass Conservation Guarantee**: Storage across all states (canopy, snow liquid/solid, vertical soil layers, aquifers, and reaches) is tracked every timestep. Balance errors are checked against floating-point tolerances ($\approx 10^{-12}\ \text{m}^3$).
 - **Differentiable Parameter Estimation**: Includes a pure-Rust tensor backend (`candle-core`) with smooth surrogates for discontinuous thresholds. You can train a neural network to predict distributed physical parameters directly from basin geomorphic attributes using multi-gauge loss functions.
 - **Config-Driven Workflows**: Build, calibrate, and evaluate distributed basins using declarative TOML/JSON configs, with automated data connectors for USGS NWIS streamflow, Open-Meteo weather reanalysis, and EPA NHDPlus hydrography.
@@ -85,7 +86,7 @@ model = drip.Model(config)
 precip_mm = np.array([0.0, 18.0, 42.0, 12.0, 1.0, 0.0])
 temp_c = np.array([14.0, 9.0, 6.0, 8.0, 12.0, 15.0])
 
-# Run simulation (Rust executes multi-threaded and releases GIL)
+# Run simulation (compiled Rust core releases Python GIL)
 results = model.run(precip_mm, temp_c)
 
 print("Streamflow (m³/s):", results["streamflow_m3_s"])

@@ -26,15 +26,15 @@ graph TD
 | Order | Stage Key | Purpose | Available Formulations |
 |:---:|:---|:---|:---|
 | 1 | `rain_snow` | Partition precipitation into liquid rain and solid snow | `threshold`, `linear_ramp`, `wet_bulb` |
-| 2 | `canopy` | Intercept rainfall in vegetation canopy; throughfall | `bucket`, `rutter` |
-| 3 | `snow` | Snowpack aging, cold content, melt, refreezing, sublimation | `temp_index`, `temp_index_rad`, `energy_balance_2layer` |
+| 2 | `canopy` | Intercept rainfall in vegetation canopy; throughfall | `bucket`, `rutter`, `gash`, `modified_rutter` |
+| 3 | `snow` | Snowpack aging, cold content, melt, refreezing, sublimation, glaciers | `temp_index`, `temp_index_rad`, `energy_balance_2layer`, `hbv_snow` |
 | 4 | `et` | Potential & actual evapotranspiration across canopy/soil/transpiration | `penman_monteith`, `priestley_taylor`, `hargreaves`, `passthrough` |
-| 5 | `infiltration` | Partition ground water into surface runoff vs soil infiltration | `vic_variable_infiltration`, `green_ampt`, `curve_number`, `initial_constant`, `richards_1d_finite_vol`, `noah_mp_schaake`, `swat_curve_number`, `topmodel_saturation`, `hbv_beta` |
-| 6 | `transform` | Overland runoff delay & unit hydrograph routing to reach | `passthrough`, `scs_unit_hydrograph`, `clark_unit_hydrograph`, `custom_unit_hydrograph`, `swat_surface_lag` |
-| 7 | `percolation` | Vertical unsaturated soil moisture redistribution | `brooks_corey`, `van_genuchten`, `linear_bucket`, `swat_storage_routing` |
-| 8 | `baseflow` | Vadose zone interflow & drainage to river channel | `arno`, `topmodel`, `linear_reservoir`, `power_law` |
-| 9 | `groundwater` | Deep aquifer storage, water table head, and capillary rise | `passive`, `linear_reservoir`, `nonlinear_power_law`, `unconfined_water_table`, `karst_dual_porosity` |
-| 10 | `lateral_gw` | 2D lateral Darcy flow across connected aquifer cells | `isolated`, `darcy_network` |
+| 5 | `infiltration` | Partition ground water into surface runoff vs soil infiltration | `vic_variable_infiltration`, `green_ampt`, `curve_number`, `initial_constant`, `richards_1d_finite_vol`, `noah_mp_schaake`, `swat_curve_number`, `topmodel_saturation`, `hbv_beta`, `wflow_sbm` |
+| 6 | `transform` | Overland runoff delay & unit hydrograph/kinematic routing to reach | `passthrough`, `scs_unit_hydrograph`, `clark_unit_hydrograph`, `custom_unit_hydrograph`, `swat_surface_lag`, `kinematic_wave` |
+| 7 | `percolation` | Vertical unsaturated soil moisture redistribution | `brooks_corey`, `van_genuchten`, `linear_bucket`, `swat_storage_routing`, `wflow_sbm` |
+| 8 | `baseflow` | Vadose zone interflow & drainage to river channel | `arno`, `topmodel`, `linear_reservoir`, `power_law`, `wflow_sbm` |
+| 9 | `groundwater` | Deep aquifer storage, water table head, and capillary rise | `passive`, `linear_reservoir`, `nonlinear_power_law`, `unconfined_water_table`, `karst_dual_porosity`, `wflow_sbm` |
+| 10 | `lateral_gw` | 2D lateral Darcy / Dupuit-Boussinesq flow across connected aquifer cells | `isolated`, `darcy_network`, `topographic_boussinesq` |
 | 11 | `stream_aquifer`| Dynamic riverbed exchange between channel and water table | `one_way_gaining`, `riverbed_conductance` |
 | 12 | `routing` | River network routing through DAG and inline reservoirs | `muskingum_cunge`, `impulse_response`, `kinematic_wave`, `lumped_lag`, `muskingum`, `level_pool_reservoir` |
 

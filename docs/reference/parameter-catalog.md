@@ -12,7 +12,9 @@ Parameters can be modified on any `Model` instance via `model.set_param("<name>"
 |:---|:---|:---:|:---:|:---:|:---|
 | `area_m2` | Domain | $\text{m}^2$ | $[1.0, 10^{10}]$ | $1.0 \times 10^6$ | Surface plan area of the HRU. |
 | `elevation_m` | Domain | $\text{m}$ | $[-500, 9000]$ | $500.0$ | Mean surface elevation above sea level. |
+| `temp_offset_c` | Domain | $^\circ\text{C}$ | $[-30.0, 30.0]$ | $0.0$ | Air temperature lapse offset applied to forcing temperatures (e.g., elevation bands). |
 | `canopy_max_storage_mm` | Canopy | $\text{mm}$ | $[0.0, 20.0]$ | $2.0$ | Maximum water storage capacity of the vegetation canopy. |
+| `canopy_drainage_coeff` | Canopy | $1/\text{h}$ | $[0.0, 1.0]$ | $0.05$ | Canopy drainage exponential decay rate (Rutter model). |
 | `snow_t_thresh_c` | Snow | $^\circ\text{C}$ | $[-5.0, 5.0]$ | $0.5$ | Rain/snow separation threshold temperature. |
 | `snow_melt_factor_mm_c_d` | Snow | $\text{mm}/(^\circ\text{C}\cdot\text{d})$ | $[0.5, 15.0]$ | $3.5$ | Degree-day snowmelt factor. |
 | `vic_b_infilt` | Infiltration | dimensionless | $[0.001, 1.5]$ | $0.20$ | VIC variable infiltration curve shape exponent $b$. |
@@ -33,7 +35,7 @@ Parameters can be modified on any `Model` instance via `model.set_param("<name>"
 | `flow_length_m` | Transform | $\text{m}$ | $[1.0, 100000.0]$ | $1000.0$ | Flow path length across grid cell. |
 | `arno_d1` | Baseflow | $\text{mm}/\text{day}$ | $[0.1, 50.0]$ | $15.0$ | ARNO maximum baseflow rate. |
 | `arno_d2` | Baseflow | fraction | $[0.1, 0.99]$ | $0.60$ | ARNO threshold storage fraction for nonlinear drainage. |
-| `arno_d3` | Baseflow | fraction | $[0.0, 1.0]$ | $1.0$ | ARNO linear baseflow fraction. |
+| `arno_d3` | Baseflow | fraction | $[0.0, 1.0]$ | $0.20$ | ARNO linear baseflow fraction at threshold $D_2$. |
 | `arno_d4` | Baseflow | exponent | $[1.0, 5.0]$ | $2.0$ | ARNO nonlinear baseflow exponent. |
 | `topmodel_m` | Baseflow | $\text{m}$ | $[0.001, 0.20]$ | $0.03$ | TOPMODEL subsurface transmissivity scaling parameter $m$. |
 | `topmodel_ln_te` | Baseflow | $\ln(\text{m}^2/\text{h})$ | $[0.0, 10.0]$ | $3.0$ | TOPMODEL effective lateral transmissivity parameter $\ln(T_e)$. |
@@ -69,7 +71,7 @@ Parameters can be modified on any `Model` instance via `model.set_param("<name>"
 | `bed_conductance_m2_s` | Stream-Aquifer| $\text{m}^2/\text{s}$ | $[0.0, 1.0]$ | $0.05$ | Streambed sediment hydraulic conductance ($K_{\text{bed}} \cdot A_{\text{bed}} / m_{\text{bed}}$). |
 | `muskingum_k_hours` | Routing | $\text{hours}$ | $[0.05, 100.0]$ | $2.0$ | Muskingum travel time parameter $K$. |
 | `muskingum_x` | Routing | dimensionless | $[0.0, 0.50]$ | $0.20$ | Muskingum weighting factor $X$. |
-| `lag_steps` | Routing | timesteps | $[0, 50]$ | $1$ | Pure lag delay in simulation timesteps. |
+| `lag_steps` | Routing | timesteps | $[0, 1000]$ | $1$ | Pure lag delay in simulation timesteps. |
 | `reservoir_area_m2` | Reservoir | $\text{m}^2$ | $[100.0, 10^9]$ | $100000.0$ | Surface pool area for level-pool reservoir routing. |
 | `weir_coeff` | Reservoir | $\text{m}^{1/2}/\text{s}$ | $[0.0, 3.0]$ | $1.7$ | Broad-crested emergency spillway weir discharge coefficient. |
 | `weir_length_m` | Reservoir | $\text{m}$ | $[1.0, 1000.0]$ | $10.0$ | Spillway weir crest length. |

@@ -208,3 +208,51 @@ model.reset()
 
 scenario_results = model.run(precip_mm=precip_3d, temp_c=temp_3d)
 ```
+
+---
+
+## 5. Operational Water Management & Sub-Daily Timestamps
+
+Pass `timestamps` (`datetime64`, ISO strings, or Unix epoch seconds) alongside optional reach water-management controls (`reach_inflows`, `reach_diversions`, `reservoir_releases`):
+
+```python
+import numpy as np
+import drip
+
+ts = np.arange("2024-06-01T00:00", "2024-06-03T00:00", dtype="datetime64[h]")
+res = model.run(
+    precip_mm=p_hourly,
+    temp_c=t_hourly,
+    timestamps=ts,
+    reach_inflows={0: transbasin_import_m3_s},
+    reach_diversions={1: canal_schedule_m3_s},
+    reservoir_releases={2: prescribed_release_or_nan},
+)
+
+# Dict-compatible SimulationResult supports both attribute and key access
+print(res.streamflow_m3_s, res["cumulative_balance_error_m3"])
+```
+
+---
+
+## 6. Cloud Geospatial (`drip.geo`) & Sub-Basin Cluster Execution (`drip.cluster`)
+
+For georeferenced `xarray.Dataset` / Zarr streaming (under the `[geo]` extra):
+
+```python
+model = drip.geo.grid_model_from_xarray(domain_ds, preset="vic")
+out_ds = drip.geo.run_xarray(model, forcing_ds, time_chunk=365)
+```
+
+For multi-node continental river networks without MPI, partition reaches by sub-basin ID (e.g., HUC-6) and run topological waves across local processes, Dask, or Ray:
+
+```python
+net = drip.cluster.partition_distributed_basin(
+    config=drip.ModelConfig.from_preset("vic"),
+    subbasins=subbasins,
+    reaches=reaches,
+    partition_by="huc6",
+    preset="vic",
+)
+res = net.run(precip_mm, temp_c, backend="processes", max_workers=4, threads_per_worker=1)
+```

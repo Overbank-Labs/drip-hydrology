@@ -40,17 +40,17 @@ W_{\text{perv}} - (W_{\text{porosity}} - W) & \text{if } i_0 + W_{\text{perv}} \
 ---
 
 ### `green_ampt`
-Simulates 1D wetting front progression into unsaturated soil under ponded surface conditions:
+Solves the implicit cumulative Green-Ampt infiltration equation via Newton-Raphson iterations to track wetting front progression $F(t)$:
 
-$$f_{\text{cap}} = K_{\text{sat}} \cdot \left(1 + \frac{\psi \cdot \Delta \theta}{F}\right)$$
+$$F_{t+\Delta t} - F_t - \psi \Delta\theta \ln\left(\frac{F_{t+\Delta t} + \psi \Delta\theta}{F_t + \psi \Delta\theta}\right) = K_{\text{sat}} \Delta t$$
 
 Where:
 - $K_{\text{sat}}$: Saturated hydraulic conductivity (`green_ampt_ksat_mm_h`, $\text{mm}/\text{h}$).
 - $\psi$: Wetting front suction head (`green_ampt_suction_mm`, $\text{mm}$).
 - $\Delta \theta = \phi_0 - \theta_0$: Moisture deficit in the surface layer.
-- $F$: Cumulative infiltrated water depth ($\text{mm}$).
+- $F$: Cumulative infiltrated water depth ($\text{mm}$), resetting after 24 consecutive dry hours.
 
-If $W_{\text{perv}} > f_{\text{cap}} \cdot \Delta t$, excess water generates infiltration-excess (Hortonian) surface runoff.
+If $W_{\text{perv}} > (F_{t+\Delta t} - F_t)$, excess water generates infiltration-excess (Hortonian) surface runoff.
 
 ---
 
@@ -68,9 +68,7 @@ $$Q_{\text{surf}} = P_e(t) - P_e(t - \Delta t)$$
 ---
 
 ### `swat_curve_number`
-Dynamically scales maximum retention $S$ at every timestep based on current soil water storage fraction:
-
-$$S_{\text{cur}} = 1.33 \cdot S \cdot \left(1 - \frac{W_{\text{current}}}{W_{\text{porosity}}}\right)$$
+Dynamically derives dry ($CN_1$) and wet ($CN_3$) curve numbers from $CN_2$ (Neitsch et al., 2011) and interpolates retention $S(SW)$ between $S_1$ and $S_3$ using profile soil moisture between wilting point and saturation.
 
 ---
 
@@ -97,9 +95,9 @@ On the remaining unsaturated fraction $(1 - A_c)$, infiltration occurs up to $K_
 ---
 
 ### `hbv_beta`
-Computes direct runoff fraction using the empirical power-law Beta routine:
+Computes direct runoff fraction using the HBV-96 empirical power-law Beta routine normalized by field capacity $W_{\text{fc}}$:
 
-$$Q_{\text{surf}} = W_{\text{perv}} \cdot \left(\frac{W_{\text{current}}}{W_{\text{porosity}}}\right)^\beta$$
+$$Q_{\text{surf}} = W_{\text{perv}} \cdot \left(\min\left(1, \frac{W_{\text{current}}}{W_{\text{fc}}}\right)\right)^\beta$$
 
 Where $\beta$ is `hbv_beta` (default $2.0$).
 
@@ -113,9 +111,7 @@ Replicates the classic initial abstraction + constant loss rate model:
 ---
 
 ### `richards_1d_finite_vol`
-Solves vertical unsaturated flow across the surface interface with Campbell hydraulic conductivity:
-
-$$K(\theta) = K_{\text{sat}} \cdot \left(\frac{\theta_0}{\phi_0}\right)^{2b + 3}$$
+Evaluates 1D finite-volume Darcy-Buckingham surface boundary infiltration into Layer 0 using geometric-mean conductivity $\sqrt{K_{\text{sat}} K(\theta_0)}$ and Brooks-Corey matric suction gradient $|\psi(\theta_0)| / (0.5 \Delta z_0) + 1$, coupled with sub-stepped vertical layer percolation.
 
 ---
 

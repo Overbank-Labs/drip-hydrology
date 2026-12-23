@@ -19,12 +19,12 @@ Calibration is performed with **Dynamically Dimensioned Search** (Tolson & Shoem
 
 ```python
 import drip
-from drip.ai import calibrate
+from drip.calibration import calibrate
 
 # Model instance
 model = drip.Model.from_preset("vic")
 
-# Define target parameter bounds
+# Define target parameter bounds (supports @zone masks and __scale spatial multipliers)
 bounds = {
     "vic_b_infilt": (0.02, 0.60),
     "canopy_max_storage_mm": (1.0, 8.0),
@@ -33,7 +33,7 @@ bounds = {
     "baseflow_k": (0.005, 0.10),
 }
 
-# Calibrate against observed streamflow
+# Calibrate against single gauge or multi-gauge dict {reach_idx: (obs_array, weight)}
 best_params, diag_summary = calibrate(
     model=model,
     precip_mm=precip_series,
@@ -43,7 +43,9 @@ best_params, diag_summary = calibrate(
     max_evals=200,
     metric="kge", # "kge" | "nse" | "pearson_r"
     seed=42,
-    reach_idx=None, # Or specific reach index for distributed models
+    reach_idx=None, # Or pass observed_flow={0: (obs0, 0.5), 1: (obs1, 0.5)}
+    workers=4,      # Evaluates batches in parallel via native Rust model.run_batch()
+    num_threads=None, # Optional explicit thread budget (default: DRIP_NUM_THREADS / auto)
 )
 
 print("Optimized Parameters:", best_params)
@@ -73,7 +75,7 @@ $$\text{NSE} = 1 - \frac{\sum (Q_{\text{obs}} - Q_{\text{sim}})^2}{\sum (Q_{\tex
 $$\text{PBIAS} = 100 \cdot \frac{\sum (Q_{\text{sim}} - Q_{\text{obs}})}{\sum Q_{\text{obs}}}$$
 
 ```python
-from drip.ai import calculate_signatures
+from drip.metrics import calculate_signatures
 
 sigs = calculate_signatures(sim_q, obs_q)
 print(f"KGE: {sigs['kge']:.3f}")
@@ -90,7 +92,7 @@ print(f"Volume Bias (PBIAS): {sigs['pbias_percent']:.1f}%")
 The `drip.ai.diagnose` function automatically inspects simulation signatures, identifies hydrological error patterns, and produces actionable debugging hints:
 
 ```python
-from drip.ai import diagnose
+from drip.metrics import diagnose
 
 eval_results = diagnose(simulated=sim_q, observed=obs_q)
 

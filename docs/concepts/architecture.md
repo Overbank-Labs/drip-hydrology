@@ -165,7 +165,17 @@ Where:
 
 ---
 
-## 4. Machine-Precision Mass Balance Audit
+## 4. Multi-Core & Distributed Cluster Execution
+
+`drip` supports three composable levels of parallelism with bit-for-bit deterministic results across thread counts:
+
+1. **Intra-Model Multi-Core Parallelism (Rayon)**: Within each timestep, `DripModel::step` automatically parallelizes independent HRU columns, D8 overland topological level-set waves (`overland_level_sets`), aquifer columns, 2D lateral Darcy edges, and river reach DAG level sets (`level_sets`) across CPU cores whenever work size exceeds synchronization thresholds. Per-step scratch buffers are reused across timesteps, and `return_grids=False` skips per-HRU output vector allocations.
+2. **Multi-Core Ensemble & Calibration Batches (`model.run_batch`)**: Executes parameter sweeps or DDS calibration batches in parallel inside Rust with a single GIL release, sharing zero-copy read-only forcing arrays across threads and automatically sizing inner vs. outer parallelism to prevent oversubscription.
+3. **Distributed Cluster Scaling (`pickle` + Thread Budgets)**: Both `Model` and `ModelConfig` implement the Python `pickle` protocol (preserving grids, masks, topological level sets, and initial-state snapshots), enabling direct distribution across Dask, Ray, PySpark, SLURM, and `multiprocessing` (`spawn`) workers. Control thread counts per process or per call via `DRIP_NUM_THREADS` / `RAYON_NUM_THREADS`, `drip.set_num_threads(n)`, or `model.run(..., num_threads=n)`.
+
+---
+
+## 5. Machine-Precision Mass Balance Audit
 
 `drip` performs continuous mass accounting every timestep across the entire domain. Total storage is defined as:
 

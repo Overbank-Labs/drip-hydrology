@@ -32,26 +32,25 @@ Partitioning is then evaluated against $T_{\text{wb}}$ with $T_{\text{thresh}} =
 Vegetation intercepts liquid rainfall up to a maximum storage capacity $S_{\text{canopy,max}}$ (`canopy_max_storage_mm`).
 
 ### `bucket` (Default)
-The canopy acts as a linear interception reservoir scaled by monthly Leaf Area Index $\text{LAI}_m$:
+The canopy acts as a linear interception reservoir scaled by monthly Leaf Area Index $\text{LAI}_m$ relative to the annual mean $\overline{\text{LAI}}$:
 
-$$C_{\text{eff}} = S_{\text{canopy,max}} \cdot \frac{\text{LAI}_m}{3.0}$$
+$$C_{\text{eff}} = S_{\text{canopy,max}} \cdot \frac{\text{LAI}_m}{\overline{\text{LAI}}}$$
 
-If rainfall $P_{\text{rain}}$ exceeds available canopy capacity $C_{\text{eff}} - S_{\text{canopy}}$:
+If rainfall $P_{\text{rain}}$ plus current storage exceeds $C_{\text{eff}}$, excess drains as throughfall:
 
 $$\begin{aligned}
-\Delta S &= \min(P_{\text{rain}}, C_{\text{eff}} - S_{\text{canopy}}) \\
-S_{\text{canopy}, t+\Delta t} &= S_{\text{canopy}, t} + \Delta S \\
-P_{\text{throughfall}} &= P_{\text{rain}} - \Delta S
+S_{\text{canopy}, t+\Delta t} &= \min(S_{\text{canopy}, t} + P_{\text{rain}}, C_{\text{eff}}) \\
+P_{\text{throughfall}} &= (S_{\text{canopy}, t} + P_{\text{rain}}) - S_{\text{canopy}, t+\Delta t}
 \end{aligned}$$
 
 ### `rutter`
-A physical fraction $p_{\text{direct}} = \exp(-0.5 \cdot \text{LAI}_m)$ passes directly through the canopy gaps as direct throughfall. The remainder $(1 - p_{\text{direct}}) P_{\text{rain}}$ enters canopy storage. When storage exceeds capacity $C_{\text{eff}}$, exponential drainage occurs:
+A gap fraction $p = \text{canopy\_gap\_fraction}$ (default $0.15$) passes directly through canopy openings as direct throughfall. The remainder $(1 - p) P_{\text{rain}}$ enters canopy storage. When storage exceeds capacity $C_{\text{eff}}$, excess drains exponentially using `canopy_drainage_coeff` ($k$, in $1/\text{h}$):
 
-$$D_{\text{drain}} = K_{\text{drain}} \cdot \exp\left(b_{\text{drain}} \cdot (S_{\text{canopy}} - C_{\text{eff}})\right) \cdot \Delta t$$
+$$D_{\text{drain}} = (S_{\text{canopy}} - C_{\text{eff}}) \cdot \left(1 - \exp\left(-k \cdot \frac{\Delta t}{3600}\right)\right)$$
 
 Total throughfall reaching the ground is:
 
-$$P_{\text{throughfall}} = p_{\text{direct}} \cdot P_{\text{rain}} + D_{\text{drain}}$$
+$$P_{\text{throughfall}} = p \cdot P_{\text{rain}} + D_{\text{drain}}$$
 
 ---
 
@@ -77,7 +76,7 @@ Combines degree-day melt with incoming shortwave solar radiation $R_s$ ($\text{W
 $$M_{\text{pot}} = \max\left(0, \left[C_{\text{melt}} (T - T_{\text{thresh}}) + C_{\text{rad}} (1 - \alpha_{\text{snow}}) R_s\right] \cdot \frac{\Delta t}{86400}\right)$$
 
 ### `energy_balance_2layer`
-Solves a two-layer energy balance accounting for surface net radiation, sensible heat flux, latent heat flux, ground heat flux, internal cold content deficit, liquid water retention capacity (up to 5% of $\text{SWE}$), and nocturnal refreezing.
+Solves a bulk snowpack energy balance accounting for net shortwave and Brutsaert longwave radiation, bulk aerodynamic sensible and latent heat fluxes (with vapor-gradient dry sublimation), internal cold-content deficit before melt onset, liquid water retention capacity (5% of $\text{SWE}$), and cold-content-conserving refreezing.
 
 ---
 
@@ -105,15 +104,14 @@ Directly consumes forcing input `forcing.pet_mm` without recalculation.
 
 ### Actual Evapotranspiration (AET) Partitioning
 
-Computed PET is extracted in three hierarchical stages:
+Computed PET is extracted in three stages using Beer-Lambert vegetation cover $f_{\text{veg}} = 1 - \exp(-k_{\text{ext}} \cdot \text{LAI}_m)$:
 
 1. **Canopy Evaporation**: Free water on wet foliage evaporates at potential rate:
    $$E_{\text{canopy}} = \min(S_{\text{canopy}}, \text{PET})$$
    $$\text{PET}_{\text{rem}} = \text{PET} - E_{\text{canopy}}$$
 
-2. **Transpiration**: Extracted from soil layers according to root distribution fractions $f_{\text{root}, i}$ and soil moisture stress $\beta_i$:
-   $$\beta_i = \operatorname{clamp}\left(\frac{\theta_i - \theta_{\text{wp}, i}}{\theta_{\text{fc}, i} - \theta_{\text{wp}, i}}, 0, 1\right)$$
-   $$T_i = \text{PET}_{\text{rem}} \cdot f_{\text{root}, i} \cdot \beta_i$$
+2. **Bare Soil Evaporation**: Extracted from the top soil layer (Layer 0) over the non-vegetated fraction $(1 - f_{\text{veg}})$:
+   $$E_{\text{soil}} = \min\left((\theta_0 - \theta_{\text{res}, 0}) \Delta z_0,\ \text{PET}_{\text{rem}} \cdot (1 - f_{\text{veg}}) \cdot \beta_{\text{soil}, 0}\right)$$
 
-3. **Bare Soil Evaporation**: Extracted strictly from the top soil layer (Layer 0):
-   $$E_{\text{soil}} = \text{PET}_{\text{rem}} \cdot (1 - f_{\text{veg}}) \cdot \beta_0$$
+3. **Transpiration**: Extracted across soil layers over the vegetated fraction $f_{\text{veg}}$ weighted by normalized root distribution fractions $\hat{f}_{\text{root}, i}$ and soil moisture stress $\beta_i$ (or Feddes $\alpha(h)$ when `feddes_reduction_flag = true`):
+   $$T_i = \min\left((\theta_i - \theta_{\text{wp}, i}) \Delta z_i,\ \text{PET}_{\text{rem}} \cdot f_{\text{veg}} \cdot \hat{f}_{\text{root}, i} \cdot \beta_i\right)$$

@@ -21,20 +21,27 @@ Modular, physically-based hydrology engine in Rust with Python bindings.
   - **Stream–Aquifer Exchange**: `OneWayGaining`, `RiverbedConductance` (gaining & losing river reaches)
   - **River Network Routing**: `MuskingumCunge`, `ImpulseResponse` (Unit Hydrograph), `KinematicWave`, `LumpedLag` through a topological DAG.
 - **Strict Conservation**: Automated mass balance audit tracks every drop of water ($\Delta S = P - ET - Q_{out} \pm \epsilon$).
-- **Python & Zero-Copy NumPy**: Re-entrant simulation methods releasing Python's GIL for fast multi-threaded calibration loops.
-- **AI-Powered Setup & Diagnostics**: `drip.ai` selects physics from basin descriptions, sets parameter priors, and diagnoses hydrograph errors (KGE, NSE, PBIAS, variability).
-- **Model Context Protocol (MCP)**: Native stdio MCP server for agentic interaction (`drip-mcp`).
+- **Multi-Core & Cluster Ready**: Intra-model Rayon parallelism across HRU columns, D8 overland waves, aquifers, Darcy networks, and reach DAG level sets; native `model.run_batch()` multi-core ensembles; GIL-released `run()`/`step()`; dynamic `num_threads` / `DRIP_NUM_THREADS` thread budgets; and full `pickle` support for Dask, Ray, PySpark, and `multiprocessing`.
+- **Operational Water Management & Sub-Daily Diurnal Physics**: Native `timestamps` (`datetime64` / ISO / epoch) driving exact day-of-year and sub-daily diurnal ET/melt; reach boundary inflows, scheduled diversions, and rule-curve reservoirs (seasonal guide curves, environmental min flows, prescribed releases, and lake surface precip/evap).
+- **Cloud Geospatial I/O & Zero-MPI Cluster Scaling**: Lean NumPy-only core plus optional `drip.geo` (`xarray.Dataset` & chunked Zarr streaming) and `drip.cluster` (hydrological sub-basin DAG partitioning across Dask, Ray, or `multiprocessing` `spawn` workers).
+- **AI-Powered Setup & Diagnostics**: `drip.metrics` (`calculate_signatures`, `diagnose`), `drip.calibration` (multi-gauge & spatial zone/multiplier DDS), `drip.ai` (LLM physics design), and native stdio MCP server (`drip-mcp`).
 
 ---
 
 ## Python Quickstart
 
-### 1. Installation
+### 1. Installation (`uv`)
 
 ```bash
-# In your Python environment (Python 3.10+)
-pip install maturin
-maturin develop
+# Install with uv (standard package manager)
+uv add drip-hydrology
+
+# Optional geospatial / cluster extras
+uv add "drip-hydrology[geo,cluster]"
+
+# Or build from source (lean default wheel; add --features diff for Candle neural trainer)
+uv pip install maturin
+uv run maturin develop --release
 ```
 
 ### 2. Run a Simulation in Python
@@ -59,7 +66,7 @@ model = drip.Model(config)
 precip_mm = np.array([0.0, 15.0, 35.0, 10.0, 2.0, 0.0])
 temp_c = np.array([12.0, 8.0, 6.0, 9.0, 14.0, 16.0])
 
-# Run simulation (Rust executes multi-threaded and releases Python GIL)
+# Run simulation (compiled Rust core releases Python GIL)
 results = model.run(precip_mm, temp_c)
 
 print("Streamflow (m³/s):", results["streamflow_m3_s"])

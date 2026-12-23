@@ -8,29 +8,28 @@ Build instructions, basic lumped runs, and multi-subbasin distributed configurat
 
 ### Prerequisites
 
-- **Rust toolchain** (1.75+): Install via `rustup` from [rustup.rs](https://rustup.rs).
-- **Python 3.10+**: With `pip` or `uv`.
-- **Maturin**: Build tool for PyO3 Rust extensions.
+- **Python 3.10+** managed with [**`uv`**](https://docs.astral.sh/uv/) (standard package manager for `drip`).
+- **Rust toolchain** (1.75+, only needed when building from source): Install via [rustup.rs](https://rustup.rs).
 
-### 1. Build and Install
+### 1. Install with `uv`
+
+```bash
+# Add drip-hydrology to a uv project
+uv add drip-hydrology
+
+# Include optional geospatial (xarray/Zarr) and cluster (Dask) extras
+uv add "drip-hydrology[geo,cluster]"
+```
+
+Or build from source in release mode (lean default build, or add `--features diff` to enable the optional Candle neural trainer):
 
 ```bash
 git clone https://github.com/kmarkert/drip-model.git
 cd drip-model
 
-# Create a virtual environment
-python3 -m venv .venv
-source .venv/bin/activate
-
-# Build extension module in release mode
-pip install maturin
-maturin develop --release
-```
-
-To install optional dependencies for geographic processing, AI utilities, testing, and documentation:
-
-```bash
-pip install ".[ai,geo,test,docs]"
+uv venv
+uv pip install maturin ".[geo,cluster,ai,test,docs]"
+uv run maturin develop --release
 ```
 
 ### 2. Smoke Test
