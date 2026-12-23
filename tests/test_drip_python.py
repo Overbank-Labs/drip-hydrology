@@ -131,6 +131,7 @@ def test_distributed_model_routing():
     assert res["cumulative_balance_error_m3"] < 1e-4
 
 
+@pytest.mark.skipif(not drip.HAS_DIFF, reason="built without optional 'diff' feature")
 def test_neural_trainer():
     # 2 subbasins, 2 reaches
     areas = [500000.0, 500000.0]
@@ -175,6 +176,7 @@ def test_neural_trainer():
     assert history[-1] < history[0]
 
 
+@pytest.mark.skipif(not drip.HAS_DIFF, reason="built without optional 'diff' feature")
 def test_neural_trainer_modular_physics():
     config = drip.ModelConfig(
         canopy="rutter",
