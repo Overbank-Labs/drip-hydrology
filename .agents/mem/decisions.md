@@ -311,3 +311,60 @@ This file records the rationale behind key engineering and hydrological modeling
 - **Decision**: Implement candidate evaluation concurrency at the DDS calibration level using `concurrent.futures.ThreadPoolExecutor(max_workers=workers)` with cloned `Model` instances, rather than adding intra-timestep `rayon` thread synchronization across HRU loops. Move `scipy` to optional `geo` dependencies.
 - **Rationale**:
   - Because `Model.run()` releases Python's GIL, evaluating independent candidate parameter vectors across threads achieves linear CPU scaling across cores without thread locking overhead or complex level-set synchronization in Rust. Removing unused `rayon` streamlines binary size and compilation time.
+
+---
+
+## 41. Per-HRU `temp_offset_c` for Elevation Bands (Supersedes Decision 15)
+- **Decision**: Add an explicit `temp_offset_c` field on `HruParams` and shift effective air temperature (`t_air`, `t_min`, `t_max`) at the start of each HRU step, replacing the earlier approach of shifting `snow_t_thresh_c` for elevation bands.
+- **Rationale**:
+  - Shifting `snow_t_thresh_c` only affected temperature-index snowmelt and broke for energy-balance snow, wet-bulb rain/snow partitioning, Penman-Monteith / Hargreaves ET, and soil temperature dynamics. Moreover, calibrating `snow_t_thresh_c` globally overwrote the per-band lapse offset. A dedicated `temp_offset_c` lapses temperatures uniformly across all physical stages and remains invariant under global parameter calibration.
+
+---
+
+## 42. Single-Source Preset Defaults (`DripModel::preset_defaults`) & Per-HRU Stage Overrides
+- **Decision**: Centralize canonical preset soil layering and parameter defaults in `DripModel::preset_defaults()` and propagate optional `preset` names through `Model.from_preset`, `Model.distributed`, `Model.grid`, and `build_from_config`. Add `infiltration_override` and `transform_override` on `HruParams` so mixed catchments can specialize individual HRUs without duplicating model configurations.
+- **Rationale**:
+  - Previously, distributed, gridded, and TOML-built models initialized default 3-layer HRUs even when constructed from a 4-layer preset (`wflow_sbm`, `wrf_hydro`, `swat`), silently drifting from lumped preset behavior. Centralizing `preset_defaults()` guarantees consistent vertical discretization and literature defaults across every construction path.
+
+---
+
+## 43. Decoupled Stream-Aquifer Discharge Integrated Inside Reach Routing
+- **Decision**: Have `step_stream_aquifer_exchange` update aquifer storage and head (`head_m`), enforce gaining-only discharge for `OneWayGaining`, and return net exchange discharge (`m³/s`) to be added to `net_inflow_m3_s` inside `step_reach_routing` rather than directly mutating `ReachState.storage_m3`.
+- **Rationale**:
+  - Mutating `ReachState.storage_m3` directly bypassed Muskingum and Muskingum-Cunge outflow equations (which route `inflow_m3_s` rather than `storage_m3`), trapping gaining groundwater permanently inside reach storage. Routing exchange as a lateral reach inflow ensures gaining and losing stream-aquifer fluxes appear accurately in downstream hydrographs while preserving strict mass balance.
+
+---
+
+## 44. Physically Bounded Non-Irrigation Abstraction & Continuous Nonlinear Physics
+- **Decision**: Abstract Wflow non-irrigation water demand from connected aquifer storage (booking consumptive loss to `diversion_outflow_m3` and returning the remainder to reaches) instead of injecting external inflow; adopt continuous Todini ARNO baseflow with default `arno_d3 = 0.2`; implement implicit Newton-Raphson cumulative Green-Ampt with 24-hour dry inter-event resets; sub-step nonlinear Brooks-Corey / Van Genuchten percolation up to 1-hour steps; implement Dupuit-Boussinesq $T(h) = K_{\text{eff}} \bar{b}$ for `TopographicBoussinesq`; and solve `LevelPoolReservoir` via implicit backward-Euler bisection.
+- **Rationale**:
+  - Conjuring non-irrigation return flow as external water violated catchment water-balance semantics, `arno_d3 = 1.0` completely disabled the nonlinear `arno_d4` branch, explicit Green-Ampt/percolation/reservoir schemes lost accuracy or stability on daily timesteps, and cumulative event losses never reset between dry spells in multi-year runs.
+
+---
+
+## 45. Topological Outlet Summation & Dense Reach ID Remapping
+- **Decision**: Compute basin outlet streamflow via `DripModel::outlet_streamflow_m3_s()` summing all topological outlets (`downstream[r].is_none()`) rather than reading the last reach index, and remap arbitrary or non-contiguous `reach_idx` values to dense `0..N` indices in `create_distributed_model`.
+- **Rationale**:
+  - Multi-outlet coastal domains and GIS-ordered reach tables do not guarantee that the basin outlet sits at index `N - 1` or that reach IDs are dense integers. Topological summation and deterministic ID remapping prevent silent misrouting and truncated outlet totals.
+
+---
+
+## 46. Fail-Closed Security & FFI Integrity Boundaries
+- **Decision**: Enforce `allow_pickle=False` on NumPy grid loads, strict regex/range validation and `urlencode` on external REST connectors (USGS NWIS, Open-Meteo, EPA NHDPlus), workspace root confinement (`DRIP_MCP_ROOT`) and opt-in writes/network/resource caps in `drip-mcp`, key whitelisting on LLM-generated configs in `drip.ai.design_model`, `DripModel::validate_integrity()` on `set_state_json`, shape/finiteness/OOM checks across PyO3 entrypoints, and track `Cargo.lock` in git.
+- **Rationale**:
+  - Hydrological configs, `.npy` grids, JSON state snapshots, and MCP requests frequently originate from untrusted users or automated agents. Failing closed prevents arbitrary code execution via pickle, SSRF/path traversal/disk writes through MCP, ArcGIS SQL/URL injection, Rust FFI panics on malformed or strided NumPy buffers, and non-reproducible dependency resolution.
+
+---
+
+## 47. Multi-Level Parallelism: Scoped Intra-Model Rayon, Native `run_batch`, and Cluster Pickling (Extends Decision 40)
+- **Decision**: Re-enable `rayon` directly inside `drip-core` and `drip-py` (already compiled in via `candle-core`) behind a cached per-thread-count pool manager (`parallel.rs`) with `ACTIVE_THREADS` scoping; parallelize HRU columns, D8 overland level sets, aquifer columns, lateral Darcy edges, and reach DAG level sets in 100% safe Rust using `disjoint_mut_refs()` and deterministic index-order reductions; expose native Rust `Model.run_batch()` and dynamic thread controls (`DRIP_NUM_THREADS`, `set_num_threads`, per-call `num_threads`); and implement validated Python `pickle` support on `Model` and `ModelConfig`.
+- **Rationale**:
+  - Outer-loop Python `ThreadPoolExecutor` alone (Decision 40) left single gridded/distributed simulations running on 1 CPU core, suffered Python GIL/marshaling overhead per batch member, lacked oversubscription guards when combining multi-worker jobs with multi-core models, and crashed when shipping `Model` objects across distributed cluster frameworks (`Dask`, `Ray`, `PySpark`, `multiprocessing` `spawn`).
+  - Cached scoped Rayon pools allow dynamic per-call thread budgets without oversubscription; deterministic index-order reductions guarantee bit-for-bit equality between 1 and N threads; `StepScratch` reuse and zero-alloc `return_grids=False` eliminate per-step heap churn; and `pickle` support makes `drip` natively portable to multi-node clusters.
+
+---
+
+## 48. v1.0 Product Vision, Feature-Gated `diff`, API Freeze & Release Architecture
+- **Decision**: Target v1.0 at applied hydrologists, geospatial/cloud scientists, and water resources engineers; feature-gate `candle-core`/`candle-nn` (`diff` optional feature); split `drip.calibration` and `drip.metrics` out of `drip.ai`; unify parameter mutation under `set_param(name, value, idx=None)`; return dict-compatible `SimulationResult`; add `schema_version = 1`; optimize single-node memory via `[f64; 12]` and inline 4-layer `SmallVec` + zero-copy forcing views; add sub-daily timestamps/diurnal physics, operational water management (boundary inflows, diversion schedules, rule-curve reservoirs), multi-gauge spatial calibration, optional `drip.geo` (`xarray`/chunked Zarr), and zero-MPI sub-basin DAG cluster partitioning; develop privately on `main` and publish once at `v1.0.0` to PyPI (Linux/macOS/Windows) and `crates.io` with `uv` as the standard package manager (no conda-forge).
+- **Rationale**:
+  - Aligns every engineering layer around real operational and cloud-scale hydrology workflows: lean default binary wheels (no mandatory ML framework weight), clean SemVer-ready API surface, zero-MPI continental scaling reusing the same reach boundary inflow ports needed for managed rivers, and tiered credibility combining exact analytical/HEC-HMS checks with diverse multi-climate USGS/SNOTEL benchmarks (followed post-1.0 by a full CAMELS study citing frozen `v1.0.0`).

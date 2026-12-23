@@ -6,6 +6,75 @@ All structural modifications, feature additions, and bug fixes must be recorded 
 
 ## [Unreleased / Recent Updates]
 
+### v1.0 Roadmap Implementation (Phases 1–5): Lean Packaging, Zero-Copy Performance, Operational Hydrology, Cloud Geo & Cluster Partitioning
+- **Phase 1 — Foundation, API Ergonomics & Cross-Platform `uv` CI/Release**:
+  - Feature-gated `candle-core`/`candle-nn` behind optional Cargo feature `diff` in `crates/drip-core` and `crates/drip-py`, cutting lean default release binary size to ~2.2 MB and exposing `drip.HAS_DIFF` (with clear `ImportError` stub for `NeuralTrainer` when omitted).
+  - Added `SCHEMA_VERSION = 1` validation across `DripModel`, pickled `SerializablePyModel`, and TOML/JSON config ingestion.
+  - Split deterministic `drip.metrics` (`calculate_signatures`, `diagnose`) and `drip.calibration` (`calibrate`) out of `drip.ai` (preserving backward-compatible re-exports).
+  - Added dict-compatible `SimulationResult` (`python/drip/results.py`) supporting both attribute and key access across `step()`, `run()`, and `run_batch()`.
+  - Unified `Model.set_param(name, value, idx=None)` across scalars, indexed params, 1D HRU arrays, 2D grids, and schema-disambiguated vector parameters.
+  - Upgraded `.github/workflows/ci.yml` to `uv` across Linux/macOS/Windows (Python 3.10–3.13, testing both lean default and `--features diff` builds) and added `.github/workflows/release.yml` for cross-platform PyPI binary wheels + `crates.io` `drip-core` publishing.
+- **Phase 2 — Single-Node Cache & Allocation Optimization**:
+  - Replaced heap-allocated soil/percolation vectors with inline 4-layer `SoilVec` (`SmallVec<[f64; 4]>`) and replaced `monthly_lai`/`monthly_albedo` with inline `[f64; 12]`, eliminating 12+ heap allocations per HRU and per-step `percolation_mm` heap allocations.
+  - Added zero-copy `ForcingView` trait (`drip-core`) and `NumpyForcingView` (`drip-py`), eliminating per-step `Vec<Forcing>` copies in `Model.run()` and `Model.run_batch()`.
+  - Added reproducible scaling benchmark `benchmarks/bench_throughput.py`.
+- **Phase 3 — Operational Hydrology Core**:
+  - Added `day_of_year` and `hour_of_day` on `Forcing`, exact timestamp parsing (`python/drip/timestamps.py`), and sub-daily diurnal solar weighting in `physics/et.rs`.
+  - Added reach water-management controls (`reach_inflows`, `reach_diversions`, `reservoir_releases`) on `ForcingView`, `step()`, `run()`, and `run_batch()`.
+  - Upgraded `LevelPoolReservoir` (`physics/routing.rs`, `types.rs`, `schema.rs`, `engine.rs`) with 12-month target-storage guide curves (`reservoir_target_storage_m3`), `reservoir_min_release_m3_s`, `reservoir_max_release_m3_s`, prescribed release overrides, and optional direct lake surface precipitation/evaporation (`reservoir_direct_atmosphere`) under strict mass conservation.
+  - Upgraded `drip.calibration.calibrate()` with multi-gauge weighted objectives (`{reach_idx: (obs, weight)}`), spatial `@zone` masks, and multiplicative `__scale` calibration.
+- **Phase 4 — Cloud Geospatial I/O & Zero-MPI Cluster Partitioner**:
+  - Added `python/drip/io.py` (centralized connectors & parsers) and `python/drip/geo.py` (`grid_model_from_xarray`, `run_xarray` with bit-identical chunked time streaming for large NetCDF/Zarr datasets, plus optional GeoTIFF/GeoParquet loaders).
+  - Added `python/drip/cluster.py` (`partition_distributed_basin` & `DistributedBasinNetwork`) partitioning multi-reach river DAGs into independent sub-basin `Model` waves communicating via 1D boundary hydrographs across threads, `spawn` processes, Dask, or Ray.
+- **Phase 5 — Multi-Climate Validation & Documentation**:
+  - Added tests across `tests/test_v1_foundation.py`, `tests/test_v1_operational.py`, `tests/test_v1_geo_cluster.py`, and 6-regime `tests/test_v1_multiclimate_benchmarks.py`.
+  - Updated `README.md` and MkDocs guides (`docs/guides/distributed-modeling.md`, `docs/guides/calibration-diagnostics.md`) for `uv` and v1.0 APIs.
+
+### Multi-Core Intra-Model Parallelism, Native Batch Ensembles & Distributed Cluster Readiness
+- **Configurable Rayon Thread-Pool Manager (`crates/drip-core/src/parallel.rs`)**:
+  - Re-enabled `rayon = "1.12"` directly in `drip-core` and `drip-py` (already present in `Cargo.lock` via `candle-core`).
+  - Added cached `rayon::ThreadPool` management honoring `DRIP_NUM_THREADS`, `RAYON_NUM_THREADS`, `std::thread::available_parallelism()`, process-wide `set_num_threads()` / `get_num_threads()`, and per-call `num_threads`.
+  - Added panic-safe thread-local `ACTIVE_THREADS` scoping so `num_threads=1` runs purely on the calling thread without touching Rayon's global pool and nested calls never oversubscribe.
+  - Added `disjoint_mut_refs()` in 100% safe Rust (`O(k)` via `split_at_mut`) for zero-unsafe parallel level-set mutation.
+- **Intra-Model Multi-Core Physics & Allocation Elimination (`crates/drip-core/src/engine.rs`, `network.rs`, `physics/groundwater.rs`)**:
+  - Added `overland_level_sets` via Kahn's algorithm in `ReachNetwork::with_overland_routing()` and strictly ascending sorted level sets for both overland and channel DAGs.
+  - Parallelized independent HRU columns (`PAR_HRU_THRESHOLD = 128`), D8 overland topological wave levels, aquifer columns (`n_aq <= n_hru`), 2D lateral Darcy edge flux & state updates (`PAR_CONN_THRESHOLD = 256`), and river reach DAG level sets (`PAR_REACH_THRESHOLD = 32`) with deterministic index-order reductions (bit-for-bit identical between 1 and N threads).
+  - Added `StepScratch` buffer reuse on `DripModel` (eliminating per-step heap allocations), skipped per-HRU output `Vec` allocations when `return_grids=False`, reused prior `final_storage_m3` across steps in `run_with_options_threaded`, and added `reset_from_template()`.
+- **PyO3 Concurrency, Native `run_batch` & Cluster `pickle` Protocol (`crates/drip-py/src/lib.rs`, `python/drip/`)**:
+  - Exposed `drip.set_num_threads()`, `drip.get_num_threads()`, `drip.available_threads()`, and per-call `num_threads` on `Model.run()`, `Model.step()`, `Model.run_batch()`, `drip.ai.calibrate()`, and declarative TOML/JSON `[simulation]`/`[calibration]` sections (capped in `drip-mcp`).
+  - Released Python's GIL (`py.allow_threads`) inside `Model.step()`, `NeuralTrainer.predict_parameters()`, and parallel 3D grid buffer scattering inside `Model.run()`.
+  - Added native Rust multi-core `Model.run_batch(param_sets, ...)` sharing zero-copy read-only forcing arrays across threads and automatically switching inner vs. outer parallelism to prevent oversubscription; wired `drip.ai.calibrate(..., workers>1)` to use `model.run_batch()`.
+  - Implemented full `pickle` protocol (`module = "drip._drip"`, `__getnewargs__`, `__getstate__`, `__setstate__` with integrity validation) on both `ModelConfig` and `Model` (preserving grids, masks, level sets, and initial snapshots) for Dask, Ray, PySpark, SLURM, and `multiprocessing` (`spawn`) clusters.
+- **Tests & Documentation**:
+  - Added Rust tests (`test_disjoint_mut_refs_and_pool_budget`, `test_overland_level_sets`, `test_parallel_determinism_and_conservation`) and Python concurrency/cluster tests in `tests/test_multithreading.py` (64 Python tests + 35 Rust tests passing).
+  - Updated `README.md`, `docs/index.md`, `docs/concepts/architecture.md`, and `docs/guides/calibration-diagnostics.md`.
+
+### Full Review Audit Remediation: Physics Correctness, Preset Parity, FFI Safety & Security Hardening
+- **Hydrology Physics & Mass Balance Fixes (`crates/drip-core/src/physics/`, `engine.rs`, `types.rs`, `schema.rs`)**:
+  - *Canopy & Snow*: Used `params.canopy_gap_fraction` in `CanopyOption::Rutter` (`canopy.rs`). Fixed fresh-snow albedo initialization after bare ground, added bulk aerodynamic latent heat flux and physical sublimation, enforced cold-content energy deficit before melt onset, and warmed `snow_temp_c` on liquid water refreezing (`snow.rs`).
+  - *ET & Root Extraction*: Added seasonal day-of-year $R_a$, elevation-adjusted psychrometric constant $\gamma(z)$, and FAO-56 Eq. 39 net outgoing longwave $R_{nl}$ (`et.rs`). Fixed `partition_aet` to accept `dt_seconds`, eliminate double `f_veg` scaling and compound loop decay, normalize `root_fractions`, and pass true `mm/day` potential transpiration into Feddes $\alpha(h)$.
+  - *Infiltration & Inter-Event Reset*: Added `dry_seconds` and `green_ampt_cum_infil_mm` to `HruState` with 24-hour dry inter-event reset for `event_precip_mm`, `initial_loss_satisfied_mm`, and `green_ampt_cum_infil_mm`. Applied `impervious_fraction` before `WflowSbm`; fixed VIC `w_max = total_porosity_mm` (removing double $(1+b)$); implemented implicit Newton-Raphson cumulative `GreenAmpt`; normalized `HbvBeta` by field capacity; added CN1/CN3 moisture scaling to `SwatCurveNumber`; replaced hardcoded `0.1` floor in `Richards1DFiniteVol` with Brooks-Corey Darcy-Buckingham surface flux (`infiltration.rs`).
+  - *Percolation & Baseflow*: Sub-stepped nonlinear `BrooksCorey`, `VanGenuchten`, and `WflowSbm` percolation (up to 1-hour sub-steps) and switched `LinearBucket` to exponential recession (`percolation.rs`, `wflow.rs`). Fixed Todini ARNO continuous nonlinear baseflow equation and updated default `arno_d3` from `1.0` to `0.2` (`baseflow.rs`, `types.rs`, `schema.rs`). Divided `BaseflowOption::WflowSbm` and Topog_SBM lateral drainage by `flow_length_m` and prevented double baseflow when both `BaseflowOption::WflowSbm` and `GroundwaterOption::WflowSbm` are active (`baseflow.rs`, `wflow.rs`, `engine.rs`).
+  - *Groundwater, Stream-Aquifer & Wflow Water Demand*: Fixed capillary rise volume conservation when aquifer and HRU areas differ (`groundwater.rs`, `wflow.rs`). Made `KarstDualPorosity` matrix-conduit exchange bidirectional and synced `head_m`; implemented Dupuit-Boussinesq head-dependent transmissivity $T(h) = K_{\text{eff}} \bar{b}$ for `TopographicBoussinesq`; restricted `OneWayGaining` to gaining exchange only, used trapezoidal stream depth, updated aquifer `head_m`, and routed stream-aquifer discharge through `step_reach_routing` (`groundwater.rs`, `routing.rs`). Abstracted Wflow non-irrigation demand from connected aquifer storage rather than conjuring external inflow, booking consumptive loss to `diversion_outflow_m3` (`wflow.rs`, `engine.rs`). Fixed `n_aq != n_hru` reach baseflow lookup and synced `head_m` when setting `initial_gw_storage_mm` (`engine.rs`).
+  - *Routing & Outlets*: Added trapezoidal `side_slope` geometry to `MuskingumCunge` and `KinematicWave`, dynamically sized `inflow_history_m3_s` (up to `2048`) for long lag times, replaced explicit `LevelPoolReservoir` with an unconditionally stable implicit backward-Euler bisection solver (`routing.rs`), and added `outlet_streamflow_m3_s()` summing all topological outlets (`downstream[r].is_none()`) instead of assuming the last reach index (`engine.rs`).
+  - *Elevation Lapsing & Per-HRU Overrides*: Added `temp_offset_c`, `infiltration_override`, and `transform_override` to `HruParams` (`types.rs`, `schema.rs`, `engine.rs`), replacing `snow_t_thresh_c` shifting for elevation bands in `python/drip/__init__.py`.
+- **Differentiable Engine (`crates/drip-core/src/diff/`)**:
+  - Moved rain/snow partitioning before canopy interception and averaged `p_routing_k` across multi-HRU reaches (with basin mean fallback for confluence reaches) (`diff/engine.rs`).
+  - Masked non-finite (`NaN`) observations in `differentiable_kge_loss` and validated gauge slice lengths and reach bounds in `train_multi_gauge` (`diff/trainer.rs`).
+- **Preset Parity, PyO3 FFI Hardening & Python Layer (`crates/drip-py/src/lib.rs`, `python/drip/`)**:
+  - Added `DripModel::preset_defaults()` and propagated `preset` through `Model.from_preset`, `Model.distributed`, `Model.grid`, `create_distributed_model`, `create_grid_model`, and `build_from_config`.
+  - Validated `dt_seconds > 0`, forcing array shapes, `MAX_GRID_CELLS` OOM bounds, and `NeuralTrainer.train` inputs before releasing the GIL; supported non-contiguous NumPy arrays via `Cow` fallbacks without FFI panics; unified `temp_min`/`temp_max` defaults ($\pm 5^\circ\text{C}$) across `step()` and `run()`; fixed spatial `step()` to forward all auxiliary forcings; generated complete `get_params()` via schema macros; mapped out-of-bounds indices to `IndexError` and non-finite inputs to `ValueError`; validated `set_state_json` with `DripModel::validate_integrity()`.
+  - Remapped non-contiguous/out-of-order reach IDs in `create_distributed_model`, inspected CF `units` attributes before scaling NetCDF forcing units in `config.py`, and wrapped `ThreadPoolExecutor` in a `with` context manager in `ai.py`.
+- **Security Hardening (`python/drip/config.py`, `mcp.py`, `ai.py`, `.gitignore`)**:
+  - Disabled pickle deserialization (`allow_pickle=False`) on `.npy` grid loading.
+  - Added regex/range validation and `urllib.parse.urlencode` query encoding to USGS NWIS, Open-Meteo, and EPA NHDPlus connectors, preventing SQL/URL injection.
+  - Confined `drip-mcp` file paths to `DRIP_MCP_ROOT` (defaulting to CWD), gated file writes (`DRIP_MCP_ALLOW_WRITES=1`) and network calls (`DRIP_MCP_ALLOW_NETWORK=1`), bounded stdin lines (10 MB), and capped MCP grid size, `max_evals`, and `workers`.
+  - Separated system/user prompts and whitelisted `ModelConfig` keys in `drip.ai.design_model`.
+  - Stopped ignoring `Cargo.lock` in `.gitignore` for reproducible Rust dependency builds.
+- **Tests & Documentation**:
+  - Added 4 Rust unit tests in `crates/drip-core/src/engine.rs`, updated `crates/drip-core/tests/basin_simulation.rs` for per-HRU overrides, and added 9 Python regression tests in `tests/test_review_fixes.py` (32 Rust tests + 58 Python tests passing).
+  - Updated `README.md` and `docs/` (`index.md`, `physics/overview.md`, `physics/atmospheric-canopy-snow.md`, `physics/infiltration-transform.md`, `physics/subsurface-groundwater.md`, `reference/parameter-catalog.md`) to match implemented physics and parameter units (`mkdocs build --strict` passing).
+
 ### Stabilization, Architecture Parity & Single-Surface Consolidation
 - **Consolidated Single Canonical CLI & Python Surface**:
   - Deleted `crates/drip-cli` from Cargo workspace.

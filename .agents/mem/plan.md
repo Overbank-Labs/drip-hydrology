@@ -87,21 +87,53 @@
   - Upgraded `drip-mcp` server to support `drip_run_workflow` declarative pipeline execution with unit test coverage.
   - Supported multi-worker parallel calibration via `workers: int` in `drip.ai.calibrate` using `ThreadPoolExecutor` and zero-overhead `model.clone()`.
   - Added fast offline GitHub Actions CI workflow (`.github/workflows/ci.yml`).
+- [x] **Review Audit Remediation, Physics Correctness & Security Hardening**:
+  - Resolved hydrology physics defects across canopy, snow (albedo, sublimation, cold content, refreezing), ET (seasonal $R_a$, $\gamma(z)$, FAO-56 $R_{nl}$, Feddes & root partitioning), infiltration (24h inter-event resets, VIC $b$-curve, implicit Green-Ampt, HBV/SWAT CN scaling, Darcy-Buckingham Richards), sub-stepped percolation, continuous Todini ARNO baseflow, Wflow SBM (`flow_length_m`, aquifer non-irrigation abstraction, non-double baseflow), Dupuit-Boussinesq & bidirectional Karst groundwater, stream-aquifer routing integration, trapezoidal channel routing, implicit level-pool reservoir, and topological outlet summation.
+  - Propagated `preset_defaults()` across lumped, distributed, gridded, and TOML config builders; added `temp_offset_c` elevation lapsing and per-HRU `infiltration_override` / `transform_override`.
+  - Fixed differentiable engine rain/snow-before-canopy order, averaged reach `routing_k`, and `NaN`-masked KGE loss.
+  - Hardened PyO3 FFI bounds, non-contiguous array views, `step()`/`run()` parity (`temp_min`/`temp_max`, spatial auxiliary forcings), and `set_state_json` integrity checks.
+  - Hardened security boundaries (`allow_pickle=False`, REST query validation/`urlencode`, `drip-mcp` path confinement and opt-in writes/network/resource caps, LLM config key whitelisting, tracked `Cargo.lock`).
+  - Added Rust & Python regression test suites (`tests/test_review_fixes.py`) and updated MkDocs documentation (`mkdocs build --strict`).
+- [x] **Multi-Core Local & Distributed Cluster Parallelism**:
+  - Implemented scoped, cached Rayon thread pools (`DRIP_NUM_THREADS`, `RAYON_NUM_THREADS`, `drip.set_num_threads()`, per-call `num_threads`) with zero oversubscription and 100% safe Rust `disjoint_mut_refs()`.
+  - Parallelized HRU columns, D8 overland topological waves (`overland_level_sets`), aquifer columns, 2D lateral Darcy networks, and river reach DAG level sets with bit-for-bit determinism across thread counts and zero per-step scratch allocations.
+  - Added native Rust multi-core `Model.run_batch()` (wired into `drip.ai.calibrate(..., workers>1)`), GIL-free `Model.step()`, parallel 3D grid assembly, and full validated `pickle` support on `Model` and `ModelConfig` for Dask, Ray, PySpark, SLURM, and `multiprocessing` (`spawn`) clusters.
 
 ---
 
-## 3. Active & Upcoming Milestones
+## 3. Active & Upcoming Milestones (Approved v1.0 Release Roadmap)
 
-### Active / Near-Term
-- [ ] **Sub-Daily Diurnal Routing**:
-  - Add native sub-daily timestep stepping (1-hour, 3-hour) to resolve diurnal freeze-thaw snowmelt cycles and convective summer monsoon flash floods.
-- [ ] **Dynamic Water Management Rules**:
-  - Expand `ReachParams` to support time-varying operational schedules for transbasin transfers (e.g., Central Utah Project Strawberry Tunnel seasonal deliveries) and reservoir release curves.
-- [ ] **Automated Multi-Gauge DDS Spatial Optimization**:
-  - Provide a high-level Python API function to calibrate spatial parameter grids (`b_grid`, `tc_grid`, `r_grid`) across multi-gauge reach DAGs in a single call.
+Target audience: Applied hydrologists & geospatial/cloud scientists + water resources engineers.
+Release strategy: Develop all phases privately on `main` and publish once at **`v1.0.0`** to PyPI (Linux manylinux x86_64/aarch64, macOS arm64/x86_64, Windows x64; Python 3.10–3.13) and `crates.io` (`drip-core`), using **`uv`** as the standard package manager.
 
-### Long-Term / Production
-- [ ] **Cloud-Native Data Streaming**:
-  - Direct Zarr / Cloud-Optimized GeoTIFF (COG) streaming for meteorological inputs and parameter rasters.
-- [ ] **Coupled 2D Hydrodynamic Surface Inundation**:
-  - Option to couple 1D reach DAG routing with 2D overland shallow-water floodplain spreading.
+### Phase 1 — Foundation, API Ergonomics & Packaging Skeleton
+- [x] Feature-gate `δ-drip` (`candle-core` / `candle-nn`) behind optional Cargo feature `diff` so default v1.0 wheels stay lean and fast to build.
+- [x] Add `schema_version = 1` to serialized model states and TOML/JSON configs.
+- [x] Split deterministic metrics & calibration out of `drip.ai` into `drip.metrics` and `drip.calibration` (keeping backward-compatible re-exports in `drip.ai`).
+- [x] Consolidate parameter setters into unified `model.set_param(name, value, idx=None)` (scalar, 1D/2D spatial, vector) and return dict-compatible `SimulationResult` (supports both `res.streamflow_m3_s` and `res["streamflow_m3_s"]`).
+- [x] Upgrade CI to `uv` (testing both lean default and `--features diff` builds) and add cross-platform PyPI wheel + `crates.io` release workflow.
+
+### Phase 2 — Single-Node Cache & Allocation Performance
+- [x] Inline `[f64; 12]` for `monthly_lai` / `monthly_albedo` and inline 4-layer `SmallVec<[f64; 4]>` for soil/percolation vectors on `HruParams` / `HruState` / `HruFluxes` to eliminate millions of inner heap allocations on large grids.
+- [x] Pass zero-copy forcing views (`ForcingView` / `NumpyForcingView`) directly into `step_core` (eliminating per-step `Vec<Forcing>` copying in PyO3).
+- [x] Add automated throughput & scaling benchmark suite (`benchmarks/bench_throughput.py`).
+
+### Phase 3 — Operational Hydrology Core
+- [x] **True Timestamps & Sub-Daily Diurnal Physics**: Accept `datetime64` / UTC epoch / ISO timestamps in `run()`/`step()`/`run_batch()`, driving exact day-of-year and sub-daily diurnal radiation and ET physics.
+- [x] **Operational Water Management Primitives**:
+  - Time-series upstream/lateral reach boundary inflows (`reach_inflows`).
+  - Time-varying diversion & demand schedules (`reach_diversions`).
+  - Rule-curve reservoirs (12-month `reservoir_target_storage_m3` guide curves, `reservoir_min_release_m3_s`, `reservoir_max_release_m3_s`, `reservoir_releases` prescribed time series, and direct lake surface precip/evap via `reservoir_direct_atmosphere`).
+- [x] **Multi-Gauge Spatial Calibration**: Joint multi-gauge objectives (`{reach_idx: (obs, weight)}`) and spatial parameter zone (`@zone`) / multiplier (`__scale`) calibration.
+
+### Phase 4 — Cloud Geospatial I/O & Sub-Basin Cluster Partitioning
+- [x] **`drip.io` & `drip.geo` (`[geo]` extra)**: Re-export REST connectors under `drip.io`; add georeferenced `xarray.Dataset` adapters, chunked cloud Zarr streaming (`time_chunk`), and optional GeoTIFF/GeoParquet loaders while keeping core strictly NumPy-only.
+- [x] **Hydrological Sub-Basin DAG Cluster Partitioner (`drip.cluster`)**: Partition large river networks into independent sub-basin `Model` units passing only 1D boundary hydrographs (`Q(t)`) across threads, `multiprocessing` (`spawn`), Dask, or Ray (zero MPI dependency).
+
+### Phase 5 — Multi-Climate Validation & `v1.0.0` Release Preparation
+- [x] Curated 6-regime multi-climate benchmark suite (`tests/test_v1_multiclimate_benchmarks.py`) + exact analytical/HEC-HMS CI verification + performance benchmark script.
+- [x] Finalize documentation (`mkdocs build --strict`) and prepare for `v1.0.0` tag publish on PyPI + `crates.io`.
+
+### Post-v1.0 / v2.0 Roadmap
+- [ ] Large-sample CAMELS (671-basin) benchmark study & JOSS/EMS companion paper citing frozen `v1.0.0`.
+- [ ] **Coupled 2D Hydrodynamic Surface Inundation (v2.0)**: Shallow-water floodplain spreading coupled with 1D reach DAG routing.
