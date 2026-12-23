@@ -1,11 +1,13 @@
 {
-  "b_scale": 0.9258784801687496,
-  "canopy_max_storage_mm": 2.964439085520668,
-  "snow_t_thresh_c": 1.007330368250669,
-  "snow_melt_factor_mm_c_d": 2.4128670768243827,
-  "arno_d1": 12.568277330601719,
-  "arno_d2": 0.6552109808589155,
-  "linear_interflow_k": 0.03087030465346513,
-  "baseflow_k": 0.02,
-  "diversion_fraction_4": 0.532602249343319
+  "b_scale": 1.4887748790564213,
+  "d3_scale": 0.8960980881771796,
+  "canopy_max_storage_mm": 3.422437417538452,
+  "snow_t_thresh_c": 0.7542720384954489,
+  "snow_melt_factor_mm_c_d": 2.1946810316927143,
+  "arno_d1": 11.199447538851153,
+  "arno_d2": 0.7190355672694821,
+  "linear_interflow_k": 0.042222083975556324,
+  "baseflow_k": 0.030087984267378,
+  "diversion_fraction_2": 0.42419507852465443,
+  "diversion_fraction_4": 0.5115305134959988
 }

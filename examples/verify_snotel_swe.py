@@ -170,7 +170,7 @@ def main():
         mask=mask,
         elevation_m=elev,
         slope=slope,
-        flow_dir=fdir,
+        flow_dir=None,
         land_cover=lc,
         cell_to_reach=c2r,
         downstream_reaches=[r["downstream"] for r in reaches],
@@ -187,7 +187,7 @@ def main():
     model.set_param_grid("vic_b_infilt", b_grid * params.get("b_scale", 1.0))
     model.set_param("diversion_threshold_m3_s_4", 5.0)
     for k, v in params.items():
-        if k != "b_scale":
+        if k not in ("b_scale", "d3_scale"):
             model.set_param(k, v)
 
     nc = netCDF4.Dataset(DATA_DIR / "utah_basin_gridmet_1km_wy2019_2024.nc")
@@ -197,7 +197,15 @@ def main():
     vp = np.asarray(nc.variables["vapor_press"][:], dtype=np.float64)
     ws = np.asarray(nc.variables["wind_speed"][:], dtype=np.float64)
 
-    out = model.run(p, t, solar_rad=srad, vapor_press=vp, wind_speed=ws, return_grids=True)
+    out = model.run(
+        p,
+        t,
+        solar_rad=srad,
+        vapor_press=vp,
+        wind_speed=ws,
+        timestamps=obs_df["date"].values,
+        return_grids=True,
+    )
     swe_3d = out["swe_mm"]
 
     # 3. Evaluate SWE statistics per SNOTEL station
@@ -254,8 +262,8 @@ def main():
     # Plot SNOTEL station markers
     for stn in station_results:
         ax_map.scatter(stn["lon"], stn["lat"], color="#e11d48", edgecolors="#ffffff", s=65, zorder=5, marker="^")
-        dx = -0.22 if stn["name"] == "Trial Lake" else 0.02
-        dy = -0.04 if stn["name"] == "Cascade Mountain" else 0.02
+        dx = -0.30 if stn["name"] in ("Trial Lake", "Cascade Mountain") else 0.02
+        dy = 0.02 if stn["name"] != "Cascade Mountain" else -0.02
         ax_map.annotate(
             stn["name"],
             xy=(stn["lon"], stn["lat"]),
@@ -275,22 +283,25 @@ def main():
     # Left Column Bottom: SNOTEL Snow Performance Scorecard Box
     ax_card = fig.add_subplot(gs[2, 0])
     ax_card.axis("off")
-    mean_r = np.mean([s["sigs"]["pearson_r"] for s in station_results])
-    mean_nse = np.mean([s["sigs"]["nse"] for s in station_results])
-    mean_kge = np.mean([s["sigs"]["kge"] for s in station_results])
+    r_vals = [s["sigs"]["pearson_r"] for s in station_results]
+    nse_vals = [s["sigs"]["nse"] for s in station_results]
+    kge_vals = [s["sigs"]["kge"] for s in station_results]
+    mean_r = np.mean(r_vals)
+    mean_nse = np.mean(nse_vals)
+    mean_kge = np.mean(kge_vals)
 
     score_text = (
         f"SNOTEL SNOW VERIFICATION SUMMARY (WY 2020-2024):\n"
         f"--------------------------------------------------\n"
         f"• SNOTEL Stations:   6 mountain stations in basin\n"
-        f"• Mean Pearson r:    r = {mean_r:.3f} (range: 0.88 - 0.98)\n"
-        f"• Mean NSE:          NSE = {mean_nse:.3f} (up to 0.93)\n"
-        f"• Mean KGE:          KGE = {mean_kge:.3f} (up to 0.87)\n"
+        f"• Mean Pearson r:    r = {mean_r:.3f} (range: {min(r_vals):.2f} - {max(r_vals):.2f})\n"
+        f"• Mean NSE:          NSE = {mean_nse:.3f} (up to {max(nse_vals):.2f})\n"
+        f"• Mean KGE:          KGE = {mean_kge:.3f} (up to {max(kge_vals):.2f})\n"
         f"• Elevation Range:   Tracks 2,240 m to >3,040 m\n"
         f"• 2023 Flood Year:   Accurately predicts historic\n"
         f"                    snowpack and melt timing\n"
-        f"• Grid vs Point:     1 km grid averages over ridges,\n"
-        f"                    capturing 75-85% of point peaks"
+        f"• Grid vs Point:     1 km grid averages over ridges\n"
+        f"                    relative to point snow pillows"
     )
     ax_card.text(0.00, 0.95, score_text, transform=ax_card.transAxes, fontsize=8.0, verticalalignment="top", fontfamily="monospace",
                  bbox=dict(boxstyle="round,pad=0.4", facecolor="#f8fafc", edgecolor="#94a3b8", alpha=0.95))

@@ -12,6 +12,7 @@ Validation Period:  WY 2023-2024 (2022-10-01 to 2024-09-30, historic snowmelt fl
 """
 
 import json
+import sys
 import time
 from datetime import datetime
 from pathlib import Path
@@ -76,7 +77,7 @@ def main():
         mask=mask,
         elevation_m=elev,
         slope=slope,
-        flow_dir=fdir,
+        flow_dir=None,  # 1 km macroscale VIC delivers Clark-transformed cell runoff directly to reaches
         land_cover=lc,
         cell_to_reach=c2r,
         downstream_reaches=ds,
@@ -99,7 +100,8 @@ def main():
     n_days = p_3d.shape[0]
 
     obs_df = pd.read_csv(DATA_DIR / "utah_basin_usgs_obs.csv")
-    dates = [datetime.strptime(d, "%Y-%m-%d") for d in obs_df["date"]]
+    ts_dates = obs_df["date"].values
+    dates = [datetime.strptime(d, "%Y-%m-%d") for d in ts_dates]
 
     q_provo = obs_df["upper_provo_10154200"].values
     q_af = obs_df["american_fork_10164500"].values
@@ -117,17 +119,34 @@ def main():
     # 3. Baseline Uncalibrated Simulation
     print("\n[3] Running baseline uncalibrated simulation...")
     t0 = time.time()
-    out_base = model.run(p_3d, t_3d, solar_rad=srad_3d, vapor_press=vp_3d, wind_speed=ws_3d, return_grids=False)
+    out_base = model.run(
+        p_3d,
+        t_3d,
+        solar_rad=srad_3d,
+        vapor_press=vp_3d,
+        wind_speed=ws_3d,
+        timestamps=ts_dates,
+        return_grids=False,
+    )
     sim_base = out_base["reach_streamflow_m3_s"]
     base_time = time.time() - t0
 
-    # Apply spatial infiltration b and Clark transform parameter grids
+    # Spatially differentiated VIC infiltration (b) and ARNO baseflow regime (d3):
+    # Reach 0 (Upper Provo, Uinta quartzite/granite) has steeper, faster subsurface drainage
+    # than Reaches 2-4 (Wasatch limestone/alluvial canyons).
     b_grid_base = np.full((111, 120), 0.10, dtype=np.float64)
-    b_grid_base[c2r == 0] = 0.35  # Upper Provo (fast saturation snowmelt response)
-    b_grid_base[c2r == 2] = 0.03  # American Fork
-    b_grid_base[c2r == 3] = 0.015 # Hobble Creek
-    b_grid_base[c2r == 4] = 0.010 # Spanish Fork
+    b_grid_base[c2r == 0] = 0.45  # Upper Provo (fast saturation snowmelt response)
+    b_grid_base[c2r == 2] = 0.04  # American Fork
+    b_grid_base[c2r == 3] = 0.015  # Hobble Creek
+    b_grid_base[c2r == 4] = 0.012  # Spanish Fork
     model.set_param_grid("vic_b_infilt", b_grid_base)
+
+    d3_grid_base = np.full((111, 120), 0.25, dtype=np.float64)
+    d3_grid_base[c2r == 0] = 0.80  # Fast Uinta alpine granite drainage
+    d3_grid_base[c2r == 2] = 0.45  # Steep Wasatch crest canyon
+    d3_grid_base[c2r == 3] = 0.20  # Deep Hobble Creek valley alluvium
+    d3_grid_base[c2r == 4] = 0.25  # Spanish Fork sedimentary basin
+    model.set_param_grid("arno_d3", d3_grid_base)
 
     tc_grid = np.full((111, 120), 12.0, dtype=np.float64)
     tc_grid[c2r == 0] = 6.0   # Fast hillslope response in Upper Provo
@@ -173,39 +192,44 @@ def main():
     print(f"    - Hobble Creek: KGE = {base_scores_cal['hobble_kge']:.3f}")
     print(f"    - Spanish Fork: KGE = {base_scores_cal['spanish_kge']:.3f}")
 
-    # 4. Multi-Gauge DDS Optimization Loop
-    print("\n[4] Running Multi-Gauge DDS Optimization Loop...")
-    print("    Tuning VIC spatial infiltration, canopy, baseflow, and snowmelt parameters...")
+    # 4. Multi-Gauge DDS Optimization Loop (strictly WY 2019 spinup + WY 2020-2022 calibration;
+    #    WY 2023-2024 including the historic 2023 snowmelt flood is strictly withheld for validation)
+    print("\n[4] Running Multi-Gauge DDS Optimization Loop (WY 2020-2022 calibration window)...")
+    print("    Tuning VIC spatial infiltration, canopy, ARNO baseflow, groundwater, and snowmelt...")
 
-    # Focus calibration simulation on spinup (WY2019) + calibration window (WY2020: 0..730)
-    p_cal = p_3d[:730]
-    t_cal = t_3d[:730]
-    srad_cal = srad_3d[:730]
-    vp_cal = vp_3d[:730]
-    ws_cal = ws_3d[:730]
+    p_cal = p_3d[:1461]
+    t_cal = t_3d[:1461]
+    srad_cal = srad_3d[:1461]
+    vp_cal = vp_3d[:1461]
+    ws_cal = ws_3d[:1461]
+    ts_cal = ts_dates[:1461]
 
     param_bounds = {
-        "b_scale": (0.7, 1.4),
-        "canopy_max_storage_mm": (2.0, 3.8),
-        "snow_t_thresh_c": (0.8, 1.5),
-        "snow_melt_factor_mm_c_d": (2.0, 3.2),
-        "arno_d1": (10.0, 20.0),
-        "arno_d2": (0.55, 0.75),
-        "linear_interflow_k": (0.015, 0.040),
-        "baseflow_k": (0.012, 0.030),
-        "diversion_fraction_4": (0.45, 0.65),
+        "b_scale": (0.6, 1.6),
+        "d3_scale": (0.6, 1.2),
+        "canopy_max_storage_mm": (1.5, 4.0),
+        "snow_t_thresh_c": (0.4, 1.8),
+        "snow_melt_factor_mm_c_d": (2.0, 3.8),
+        "arno_d1": (10.0, 26.0),
+        "arno_d2": (0.50, 0.80),
+        "linear_interflow_k": (0.015, 0.050),
+        "baseflow_k": (0.015, 0.080),
+        "diversion_fraction_2": (0.20, 0.60),
+        "diversion_fraction_4": (0.35, 0.65),
     }
 
     initial_vals = {
         "b_scale": 1.0,
-        "canopy_max_storage_mm": 2.8,
-        "snow_t_thresh_c": 1.1,
-        "snow_melt_factor_mm_c_d": 2.5,
-        "arno_d1": 14.0,
-        "arno_d2": 0.65,
-        "linear_interflow_k": 0.025,
-        "baseflow_k": 0.020,
-        "diversion_fraction_4": 0.58,
+        "d3_scale": 1.0,
+        "canopy_max_storage_mm": 2.4,
+        "snow_t_thresh_c": 1.4,
+        "snow_melt_factor_mm_c_d": 2.4,
+        "arno_d1": 16.0,
+        "arno_d2": 0.68,
+        "linear_interflow_k": 0.030,
+        "baseflow_k": 0.045,
+        "diversion_fraction_2": 0.35,
+        "diversion_fraction_4": 0.45,
     }
 
     param_names = list(param_bounds.keys())
@@ -218,75 +242,100 @@ def main():
         model.reset()
         p_dict = dict(zip(param_names, x_vec))
         model.set_param_grid("vic_b_infilt", b_grid_base * p_dict["b_scale"])
+        model.set_param_grid("arno_d3", np.clip(d3_grid_base * p_dict["d3_scale"], 0.05, 0.98))
+        model.set_param("diversion_threshold_m3_s_2", 0.20)
         model.set_param("diversion_threshold_m3_s_4", 4.0)
         for k, v in p_dict.items():
-            if k != "b_scale":
+            if k not in ("b_scale", "d3_scale"):
                 model.set_param(k, float(v))
-        out = model.run(p_cal, t_cal, solar_rad=srad_cal, vapor_press=vp_cal, wind_speed=ws_cal, return_grids=False)
+        out = model.run(
+            p_cal,
+            t_cal,
+            solar_rad=srad_cal,
+            vapor_press=vp_cal,
+            wind_speed=ws_cal,
+            timestamps=ts_cal,
+            return_grids=False,
+        )
         sim = out["reach_streamflow_m3_s"]
-        j, _ = score_run(sim, slice(365, 730))
+        j, _ = score_run(sim, cal_slice)
         return j
 
-    best_obj = eval_dds(best_x)
-    print(f"  • Initial DDS Score: J = {best_obj:.3f}")
+    if "--eval-only" in sys.argv and (DATA_DIR / "utah_basin_vic_calibrated_params.json").exists():
+        print("\n[4] --eval-only: Loading calibrated parameters from disk...")
+        with open(DATA_DIR / "utah_basin_vic_calibrated_params.json", "r", encoding="utf-8") as f:
+            best_params = json.load(f)
+    else:
+        best_obj = eval_dds(best_x)
+        print(f"  • Initial DDS Score: J = {best_obj:.3f}")
 
-    rng = np.random.default_rng(42)
-    max_evals = 15
-    r = 0.2
-    t_opt_start = time.time()
+        rng = np.random.default_rng(42)
+        max_evals = 25
+        r = 0.2
+        t_opt_start = time.time()
 
-    for step in range(1, max_evals + 1):
-        p_prob = 1.0 - (np.log(step) / np.log(max_evals)) if max_evals > 1 else 1.0
-        mask_p = rng.random(len(param_names)) < p_prob
-        if not np.any(mask_p):
-            mask_p[rng.integers(0, len(param_names))] = True
+        for step in range(1, max_evals + 1):
+            p_prob = 1.0 - (np.log(step) / np.log(max_evals)) if max_evals > 1 else 1.0
+            mask_p = rng.random(len(param_names)) < p_prob
+            if not np.any(mask_p):
+                mask_p[rng.integers(0, len(param_names))] = True
 
-        candidate_x = best_x.copy()
-        sigma = r * (highs - lows)
-        perturb = rng.normal(0.0, sigma)
-        candidate_x[mask_p] += perturb[mask_p]
+            candidate_x = best_x.copy()
+            sigma = r * (highs - lows)
+            perturb = rng.normal(0.0, sigma)
+            candidate_x[mask_p] += perturb[mask_p]
 
-        # Reflection boundary condition
-        for i in range(len(param_names)):
-            if candidate_x[i] < lows[i]:
-                candidate_x[i] = lows[i] + (lows[i] - candidate_x[i])
-                if candidate_x[i] > highs[i]:
-                    candidate_x[i] = lows[i]
-            elif candidate_x[i] > highs[i]:
-                candidate_x[i] = highs[i] - (candidate_x[i] - highs[i])
+            # Reflection boundary condition
+            for i in range(len(param_names)):
                 if candidate_x[i] < lows[i]:
-                    candidate_x[i] = highs[i]
+                    candidate_x[i] = lows[i] + (lows[i] - candidate_x[i])
+                    if candidate_x[i] > highs[i]:
+                        candidate_x[i] = lows[i]
+                elif candidate_x[i] > highs[i]:
+                    candidate_x[i] = highs[i] - (candidate_x[i] - highs[i])
+                    if candidate_x[i] < lows[i]:
+                        candidate_x[i] = highs[i]
 
-        score = eval_dds(candidate_x)
-        if score > best_obj:
-            best_obj = score
-            best_x = candidate_x.copy()
-            print(f"    [Iteration {step:2d}/{max_evals}] New Best Composite J = {best_obj:.3f}")
+            score = eval_dds(candidate_x)
+            if score > best_obj:
+                best_obj = score
+                best_x = candidate_x.copy()
+                print(f"    [Iteration {step:2d}/{max_evals}] New Best Composite J = {best_obj:.3f}")
 
-    opt_time = time.time() - t_opt_start
-    best_params = {k: float(v) for k, v in zip(param_names, best_x)}
-    print(f"\n[5] Optimization Complete in {opt_time:.1f}s ({max_evals} iterations)!")
-    print(f"  • Best Parameters: {json.dumps(best_params, indent=2)}")
+        opt_time = time.time() - t_opt_start
+        best_params = {k: float(v) for k, v in zip(param_names, best_x)}
+        print(f"\n[5] Optimization Complete in {opt_time:.1f}s ({max_evals} iterations)!")
+        print(f"  • Best Parameters: {json.dumps(best_params, indent=2)}")
 
-    with open(DATA_DIR / "utah_basin_vic_calibrated_params.json", "w", encoding="utf-8") as f:
-        json.dump(best_params, f, indent=2)
+        with open(DATA_DIR / "utah_basin_vic_calibrated_params.json", "w", encoding="utf-8") as f:
+            json.dump(best_params, f, indent=2)
 
     # 5. Final Full Run (WY 2019-2024) with return_grids=True
     print("\n[6] Running full 6-year simulation with calibrated parameters & 2D spatial grids...")
     model.reset()
     model.set_param_grid("vic_b_infilt", b_grid_base * best_params["b_scale"])
+    model.set_param_grid("arno_d3", np.clip(d3_grid_base * best_params["d3_scale"], 0.05, 0.98))
     model.set_param("diversion_threshold_m3_s_2", 0.20)
-    model.set_param("diversion_fraction_2", 0.35)
     model.set_param("diversion_threshold_m3_s_4", 4.0)
-    model.set_param("diversion_fraction_4", 0.55)
     for k, v in best_params.items():
-        if k != "b_scale":
+        if k not in ("b_scale", "d3_scale"):
             model.set_param(k, v)
 
     t_final = time.time()
-    final_out = model.run(p_3d, t_3d, solar_rad=srad_3d, vapor_press=vp_3d, wind_speed=ws_3d, return_grids=True)
+    final_out = model.run(
+        p_3d,
+        t_3d,
+        solar_rad=srad_3d,
+        vapor_press=vp_3d,
+        wind_speed=ws_3d,
+        timestamps=ts_dates,
+        return_grids=True,
+    )
     sim_cal = final_out["reach_streamflow_m3_s"]
-    print(f"  • Full 6-year spatial simulation complete in {time.time()-t_final:.2f}s!")
+    print(
+        f"  • Full 6-year spatial simulation complete in {time.time()-t_final:.2f}s! "
+        f"(Cumulative balance error: {final_out['cumulative_balance_error_m3']:.2e} m³)"
+    )
 
     cal_j_cal, cal_scores_cal = score_run(sim_cal, cal_slice)
     cal_j_val, cal_scores_val = score_run(sim_cal, val_slice)
@@ -305,11 +354,11 @@ def main():
     sp_tb_5y_kge = calculate_signatures(sim_spanish_tb[full_slice], q_spanish[full_slice])["kge"]
     sp_tb_5y_r = calculate_signatures(sim_spanish_tb[full_slice], q_spanish[full_slice])["pearson_r"]
 
-    print("\n" + "=" * 80)
+    print("\n" + "=" * 96)
     print("📊 Multi-Gauge Performance Summary:")
-    print("=" * 80)
-    print(f"{'Gauge / Reach':<35} | {'Calib KGE':<10} | {'Valid KGE':<10} | {'Full 5Y KGE':<11} | {'Full 5Y r'}")
-    print("-" * 80)
+    print("=" * 96)
+    print(f"{'Gauge / Reach':<35} | {'Calib KGE':<9} | {'Valid KGE':<9} | {'5Y KGE':<8} | {'5Y NSE':<8} | {'5Y r'}")
+    print("-" * 96)
     obs_by_reach = {0: q_provo, 2: q_af, 3: q_hobble, 4: q_spanish}
     for idx, name, key in [
         (0, "Upper Provo (Reach 0, 10154200)", "provo_kge"),
@@ -319,17 +368,24 @@ def main():
     ]:
         s_full = sim_cal[full_slice, idx]
         o_full = obs_by_reach[idx][full_slice]
-        r_val = calculate_signatures(s_full, o_full)["pearson_r"]
-        print(f"{name:<35} | {cal_scores_cal[key]:10.3f} | {cal_scores_val[key]:10.3f} | {full_scores[key]:11.3f} | {r_val:8.3f}")
-    print(f"{'Spanish Fork (With Transbasin CUP)':<35} | {sp_tb_cal_kge:10.3f} | {sp_tb_val_kge:10.3f} | {sp_tb_5y_kge:11.3f} | {sp_tb_5y_r:8.3f}")
-    print("-" * 80)
-    print(f"{'Composite Multi-Gauge J':<35} | {cal_j_cal:10.3f} | {cal_j_val:10.3f} | {full_j:11.3f}")
-    print("=" * 80)
+        sigs_full = calculate_signatures(s_full, o_full)
+        print(
+            f"{name:<35} | {cal_scores_cal[key]:9.3f} | {cal_scores_val[key]:9.3f} | "
+            f"{full_scores[key]:8.3f} | {sigs_full['nse']:8.3f} | {sigs_full['pearson_r']:6.3f}"
+        )
+    sp_tb_5y_nse = calculate_signatures(sim_spanish_tb[full_slice], q_spanish[full_slice])["nse"]
+    print(
+        f"{'Spanish Fork (With Transbasin CUP)':<35} | {sp_tb_cal_kge:9.3f} | {sp_tb_val_kge:9.3f} | "
+        f"{sp_tb_5y_kge:8.3f} | {sp_tb_5y_nse:8.3f} | {sp_tb_5y_r:6.3f}"
+    )
+    print("-" * 96)
+    print(f"{'Composite Multi-Gauge J':<35} | {cal_j_cal:9.3f} | {cal_j_val:9.3f} | {full_j:8.3f}")
+    print("=" * 96)
 
     # 6. Generate Comprehensive Results Visualization
     print("\n[7] Generating 2D spatial maps and multi-gauge hydrographs...")
-    fig = plt.figure(figsize=(18, 12), facecolor="#ffffff")
-    gs = fig.add_gridspec(3, 3, width_ratios=[1.0, 1.0, 1.4], hspace=0.35, wspace=0.25)
+    fig = plt.figure(figsize=(18.5, 12.2), facecolor="#ffffff")
+    gs = fig.add_gridspec(3, 3, width_ratios=[1.0, 1.0, 1.45], hspace=0.38, wspace=0.34)
 
     # Spatial Map 1: DEM Elevation & Stream Reaches
     ax_dem = fig.add_subplot(gs[0, 0])
@@ -377,21 +433,20 @@ def main():
     ax_box = fig.add_subplot(gs[2, :2])
     ax_box.axis("off")
     scorecard_text = (
-        f"UTAH, PROVO & SPANISH FORK 1 KM VIC HYDROLOGY MODEL SUMMARY:\n"
-        f"------------------------------------------------------------------------------------------------------------------------\n"
-        f"• Spatial Grid:           111 x 120 raster (1 km resolution), 7,258 active cells (~7,258 km²)\n"
-        f"• Physics Formulations:    UW VIC-3L Infiltration (b_scale={best_params['b_scale']:.2f}), Temperature-Index Snowpack,\n"
-        f"                          Penman-Monteith ET, ARNO Vadose Baseflow (d1={best_params['arno_d1']:.1f}, d2={best_params['arno_d2']:.2f}),\n"
-        f"                          Clark Unit Hydrograph Transform & Muskingum Reach Routing\n"
-        f"• Water Management:       Pacificorp flume diversion on American Fork; Strawberry Valley Project on Spanish Fork\n"
-        f"• Upper Provo (10154200):  Valid KGE = {cal_scores_val['provo_kge']:.3f} | Full 5Y KGE = {full_scores['provo_kge']:.3f} (r = {calculate_signatures(sim_cal[full_slice, 0], q_provo[full_slice])['pearson_r']:.3f})\n"
-        f"• American Fork (10164500):Valid KGE = {cal_scores_val['af_kge']:.3f} | Full 5Y KGE = {full_scores['af_kge']:.3f} (r = {calculate_signatures(sim_cal[full_slice, 2], q_af[full_slice])['pearson_r']:.3f})\n"
-        f"• Hobble Creek (10153100): Valid KGE = {cal_scores_val['hobble_kge']:.3f} | Full 5Y KGE = {full_scores['hobble_kge']:.3f} (r = {calculate_signatures(sim_cal[full_slice, 3], q_hobble[full_slice])['pearson_r']:.3f})\n"
-        f"• Spanish Fork (Castilla): Natural KGE = {full_scores['spanish_kge']:.3f} | With Strawberry Transbasin KGE = {sp_tb_5y_kge:.3f} (r = {sp_tb_5y_r:.3f})\n"
-        f"• Composite Objective J:   Calib J = {cal_j_cal:.3f} | Valid J = {cal_j_val:.3f} | Full 5-Year J = {full_j:.3f}"
+        f"UTAH, PROVO & SPANISH FORK 1 KM VIC MODEL SUMMARY:\n"
+        f"--------------------------------------------------------------------------------\n"
+        f"• Grid:            111 x 120 (1 km), 7,258 active cells (~7,258 km²)\n"
+        f"• Physics:         VIC-3L (b_scale={best_params['b_scale']:.2f}), Temp-Index Snow,\n"
+        f"                   FAO-56 Penman-Monteith ET, ARNO Baseflow (d1={best_params['arno_d1']:.1f}, d2={best_params['arno_d2']:.2f})\n"
+        f"• Management:      Pacificorp flume (AF); Strawberry CUP import (Spanish Fork)\n"
+        f"• Upper Provo:     Val KGE={cal_scores_val['provo_kge']:.3f} | 5Y KGE={full_scores['provo_kge']:.3f}, NSE={calculate_signatures(sim_cal[full_slice, 0], q_provo[full_slice])['nse']:.3f} (r={calculate_signatures(sim_cal[full_slice, 0], q_provo[full_slice])['pearson_r']:.3f})\n"
+        f"• American Fork:   Val KGE={cal_scores_val['af_kge']:.3f} | 5Y KGE={full_scores['af_kge']:.3f}, NSE={calculate_signatures(sim_cal[full_slice, 2], q_af[full_slice])['nse']:.3f} (r={calculate_signatures(sim_cal[full_slice, 2], q_af[full_slice])['pearson_r']:.3f})\n"
+        f"• Hobble Creek:    Val KGE={cal_scores_val['hobble_kge']:.3f} | 5Y KGE={full_scores['hobble_kge']:.3f}, NSE={calculate_signatures(sim_cal[full_slice, 3], q_hobble[full_slice])['nse']:.3f} (r={calculate_signatures(sim_cal[full_slice, 3], q_hobble[full_slice])['pearson_r']:.3f})\n"
+        f"• Spanish Fork:    Natural KGE={full_scores['spanish_kge']:.3f} | Regulated KGE={sp_tb_5y_kge:.3f} (r={sp_tb_5y_r:.3f})\n"
+        f"• Composite J:     Calib={cal_j_cal:.3f} | Out-of-Sample Valid={cal_j_val:.3f} | 5Y={full_j:.3f}"
     )
-    ax_box.text(0.02, 0.90, scorecard_text, transform=ax_box.transAxes, fontsize=9.2, verticalalignment="top", fontfamily="monospace",
-                bbox=dict(boxstyle="round,pad=0.6", facecolor="#f8fafc", edgecolor="#94a3b8", alpha=0.95))
+    ax_box.text(0.01, 0.94, scorecard_text, transform=ax_box.transAxes, fontsize=8.3, verticalalignment="top", fontfamily="monospace",
+                bbox=dict(boxstyle="round,pad=0.5", facecolor="#f8fafc", edgecolor="#94a3b8", alpha=0.95))
 
     # Right Column: Hydrographs for the 3 Major Natural Headwater Gauges
     # Hydrograph 1: Upper Provo River (USGS 10154200)
@@ -423,8 +478,8 @@ def main():
     ax_q3.plot(eval_dates, sim_spanish_tb[365:], color="#e11d48", lw=1.5, label="Simulated Regulated (drip 1km VIC)")
     ax_q3.fill_between(eval_dates, q_spanish[365:], sim_spanish_tb[365:], color="#fca5a5", alpha=0.20)
     ax_q3.axvline(dates[1461], color="#94a3b8", linestyle="--", lw=1.2)
-    ax_q3.text(dates[913], ax_q3.get_ylim()[1]*0.82, "Calib Period", ha="center", fontsize=8, color="#64748b", fontweight="bold")
-    ax_q3.text(dates[1826], ax_q3.get_ylim()[1]*0.82, "Valid (2023 Flood)", ha="center", fontsize=8, color="#64748b", fontweight="bold")
+    ax_q3.text(dates[913], ax_q3.get_ylim()[1]*0.84, "Calib Period", ha="center", fontsize=8, color="#64748b", fontweight="bold")
+    ax_q3.text(dates[1880], ax_q3.get_ylim()[1]*0.60, "Valid (2023 Flood)", ha="center", fontsize=8, color="#64748b", fontweight="bold")
     ax_q3.set_ylabel("Q (m³/s)", fontsize=8.5, fontweight="bold")
     ax_q3.set_xlabel("Date (WY 2020 - 2024)", fontsize=9, fontweight="bold")
     ax_q3.set_title(f"Spanish Fork at Castilla (Reach 4) — Regulated Flow (Valid KGE={sp_tb_val_kge:.3f} | 5Y KGE={sp_tb_5y_kge:.3f}, r={sp_tb_5y_r:.3f})", fontsize=9.5, fontweight="bold")
