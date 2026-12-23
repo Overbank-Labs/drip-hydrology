@@ -2,15 +2,21 @@
 name = "drip-py"
 version = "0.1.0"
 edition = "2021"
+license = "Apache-2.0"
 
 [lib]
 name = "_drip"
 crate-type = ["cdylib"]
 
+[features]
+default = []
+diff = ["drip-core/diff", "dep:candle-core"]
+
 [dependencies]
-candle-core = "0.11"
+candle-core = { version = "0.11", optional = true }
 drip-core = { path = "../drip-core" }
 pyo3 = { version = "0.23", features = ["extension-module"] }
 numpy = "0.23"
+rayon = "1.12"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
