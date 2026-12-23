@@ -198,7 +198,7 @@ def test_run_from_config_with_design_storm_and_outputs(tmp_path: Path):
     uh_lag_hours = 2.0
 
     [output]
-    streamflow_csv = "{out_csv}"
+    streamflow_csv = "{out_csv.as_posix()}"
     """
     cfg_file = tmp_path / "event.toml"
     cfg_file.write_text(cfg_toml, encoding="utf-8")
@@ -269,8 +269,8 @@ def test_run_from_config_with_csv_forcings_and_calibration(tmp_path: Path):
     vic_b_infilt = [0.05, 0.40]
 
     [output]
-    params_json = "{out_params_json}"
-    diagnostics_json = "{out_diag_json}"
+    params_json = "{out_params_json.as_posix()}"
+    diagnostics_json = "{out_diag_json.as_posix()}"
     """
     cfg_file = tmp_path / "calib_run.toml"
     cfg_file.write_text(cfg_toml, encoding="utf-8")

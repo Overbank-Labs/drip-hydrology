@@ -6,6 +6,10 @@ All structural modifications, feature additions, and bug fixes must be recorded 
 
 ## [Unreleased / Recent Updates]
 
+### Cross-Platform CI Fixes (Linux, macOS, Windows)
+- `.github/workflows/ci.yml`: Replaced bare `uv venv` (which failed when `astral-sh/setup-uv` pre-created `.venv`) with `uv venv --allow-existing --python ${{ matrix.python-version }}`; switched `maturin develop`, `pytest`, and `mkdocs` invocations to `uv run --no-sync` (preventing double-compilation and preventing `uv run pytest` from overwriting `--features diff` wheels); split multi-line commands into individual steps for strict cross-platform exit-code handling; and scoped MkDocs dependency installs to the Linux Python 3.11 docs job.
+- `tests/test_config.py`: Formatted `tmp_path` output paths with `.as_posix()` inside TOML basic strings so Windows backslashes (`C:\Users\...`) do not trigger `tomllib.TOMLDecodeError: Invalid hex value`.
+
 ### Analytical Physics Verification, Empirical Benchmark Re-Validation & Verification Docs
 - **Physics & API Fixes Surfaced by Analytical Audit**:
   - `crates/drip-core/src/physics/et.rs`: Updated daily `PenmanMonteith` saturation vapor pressure to exact FAO-56 Eq. 12 mean $e_s = (e^\circ(T_{\max}) + e^\circ(T_{\min})) / 2$ (preserving FAO-56 Eq. 53 instantaneous $e^\circ(T)$ on sub-daily steps).
