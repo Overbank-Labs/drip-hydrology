@@ -207,11 +207,11 @@ pub fn feddes_water_uptake_reduction(h_cm: f64, tp_mm_d: f64, params: &HruParams
     let h2_abs = params.feddes_h2_cm.abs();
     let h4_abs = params.feddes_h4_cm.abs();
 
-    // Interpolate h3 based on Tp between 1 and 5 mm/d
+    // Interpolate h3 based on Tp between 1 mm/d (h3_low, more negative) and 5 mm/d (h3_high, less negative)
     let tp_clamped = tp_mm_d.clamp(1.0, 5.0);
     let frac = (tp_clamped - 1.0) / 4.0;
-    let h3_abs = params.feddes_h3_high_cm.abs()
-        + (params.feddes_h3_low_cm.abs() - params.feddes_h3_high_cm.abs()) * frac;
+    let h3_abs = params.feddes_h3_low_cm.abs()
+        + (params.feddes_h3_high_cm.abs() - params.feddes_h3_low_cm.abs()) * frac;
 
     if h_abs >= h4_abs {
         // Below wilting point: complete drought stress
@@ -620,6 +620,12 @@ mod tests {
         // Between h3 and h4: alpha in (0, 1)
         let a_mid = feddes_water_uptake_reduction(-5000.0, 3.0, &params);
         assert!(a_mid > 0.0 && a_mid < 1.0);
+
+        // At h = -600 cm: unstressed at low demand (Tp=1 -> h3=-800), stressed at high demand (Tp=5 -> h3=-400)
+        let a_low_tp = feddes_water_uptake_reduction(-600.0, 1.0, &params);
+        let a_high_tp = feddes_water_uptake_reduction(-600.0, 5.0, &params);
+        assert_eq!(a_low_tp, 1.0);
+        assert!(a_high_tp < 1.0 && a_high_tp > 0.9);
     }
 
     #[test]

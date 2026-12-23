@@ -385,8 +385,8 @@ macro_rules! for_each_hru_f64_param {
         $m!(glacier_snow_to_ice_rate, "glacier_snow_to_ice_rate", "snow", "HBV-light snow-to-ice conversion rate", "1/day", 0.0, 0.1, 0.003);
         $m!(feddes_h1_cm, "feddes_h1_cm", "et", "Feddes anoxic pressure head h1", "cm", -500.0, 0.0, -10.0);
         $m!(feddes_h2_cm, "feddes_h2_cm", "et", "Feddes field capacity pressure head h2", "cm", -1000.0, 0.0, -100.0);
-        $m!(feddes_h3_low_cm, "feddes_h3_low_cm", "et", "Feddes critical head h3 at high transpiration", "cm", -5000.0, -50.0, -800.0);
-        $m!(feddes_h3_high_cm, "feddes_h3_high_cm", "et", "Feddes critical head h3 at low transpiration", "cm", -5000.0, -50.0, -400.0);
+        $m!(feddes_h3_low_cm, "feddes_h3_low_cm", "et", "Feddes critical head h3 at low transpiration (Tp <= 1 mm/d)", "cm", -5000.0, -50.0, -800.0);
+        $m!(feddes_h3_high_cm, "feddes_h3_high_cm", "et", "Feddes critical head h3 at high transpiration (Tp >= 5 mm/d)", "cm", -5000.0, -50.0, -400.0);
         $m!(feddes_h4_cm, "feddes_h4_cm", "et", "Feddes wilting point pressure head h4", "cm", -30000.0, -500.0, -16000.0);
         $m!(feddes_alpha_h1, "feddes_alpha_h1", "et", "Feddes root uptake factor at h1 (anoxia)", "dimensionless", 0.0, 1.0, 1.0);
         $m!(air_entry_pressure_head_cm, "air_entry_pressure_head_cm", "percolation", "Brooks-Corey air entry pressure head", "cm", 1.0, 500.0, 10.0);

@@ -138,10 +138,21 @@ pub fn compute_pet(
         }
         EtOption::PenmanMonteith => {
             let t = forcing.temp_c;
-            let es = 0.61078 * (17.27 * t / (t + 237.3)).exp();
+            let es_tmean = 0.6108 * (17.27 * t / (t + 237.3)).exp();
+            // FAO-56 Eq. 12: daily mean saturation vapor pressure = (e°(Tmax) + e°(Tmin)) / 2;
+            // FAO-56 Eq. 53: sub-daily uses instantaneous e°(T).
+            let es = if dt_seconds >= 86400.0 && forcing.temp_max_c >= forcing.temp_min_c {
+                let es_max =
+                    0.6108 * (17.27 * forcing.temp_max_c / (forcing.temp_max_c + 237.3)).exp();
+                let es_min =
+                    0.6108 * (17.27 * forcing.temp_min_c / (forcing.temp_min_c + 237.3)).exp();
+                0.5 * (es_max + es_min)
+            } else {
+                es_tmean
+            };
             let ea = forcing.vapor_pressure_kpa.min(es).max(0.0);
             let vpd = (es - ea).max(0.0);
-            let delta = 4098.0 * es / (t + 237.3).powi(2);
+            let delta = 4098.0 * es_tmean / (t + 237.3).powi(2);
             let gamma = psychrometric_constant(params.elevation_m);
             let rn_mj_day = net_radiation_mj_m2_d(forcing, params, albedo, doy, dt_seconds);
             let u2 = forcing.wind_speed_m_s.max(0.1);

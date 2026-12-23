@@ -505,8 +505,7 @@ def create_distributed_model(
         model.set_monthly_albedo(hru_i, alb_vals)
 
     if params:
-        for k, v in params.items():
-            model.set_param(k, float(v))
+        model.set_params(params)
 
     return model
 
@@ -667,7 +666,7 @@ def create_grid_model(
 
     # 2D Darcy lateral groundwater connections
     lat_conns = []
-    if lateral_gw:
+    if lateral_gw or cfg.to_dict().get("lateral_gw", "isolated") != "isolated":
         for r in range(ny):
             for c in range(nx):
                 if mask_arr[r, c]:
