@@ -6,6 +6,11 @@ All structural modifications, feature additions, and bug fixes must be recorded 
 
 ## [Unreleased / Recent Updates]
 
+### Overbank-Labs Org Transfer & Pre-v1.0 Packaging Polish
+- Updated repository URLs, documentation author/repo links, and package metadata from `KMarkert/drip-model` to `Overbank-Labs/drip-model` across `mkdocs.yml`, `docs/getting-started.md`, `pyproject.toml` (`[project.urls]`), `crates/drip-core/Cargo.toml`, and `crates/drip-py/Cargo.toml`.
+- Fixed `README.md` license footer (`MIT` → `Apache-2.0` matching `LICENSE` and manifests) and updated docs commands to `uv`.
+- Removed unused `thiserror` dependency from `crates/drip-core/Cargo.toml`, switched `python/drip/mcp.py` `serverInfo.version` to `drip.__version__`, replaced retired `macos-13` runner in `.github/workflows/release.yml` with `macos-14` cross-compilation, added root `CHANGELOG.md`, and added manual `workflow_dispatch` GitHub Pages deploy workflow (`.github/workflows/docs.yml`).
+
 ### Cross-Platform CI Fixes (Linux, macOS, Windows)
 - `.github/workflows/ci.yml`: Replaced bare `uv venv` (which failed when `astral-sh/setup-uv` pre-created `.venv`) with `uv venv --allow-existing --python ${{ matrix.python-version }}`; switched `maturin develop`, `pytest`, and `mkdocs` invocations to `uv run --no-sync` (preventing double-compilation and preventing `uv run pytest` from overwriting `--features diff` wheels); split multi-line commands into individual steps for strict cross-platform exit-code handling; and scoped MkDocs dependency installs to the Linux Python 3.11 docs job.
 - `tests/test_config.py`: Formatted `tmp_path` output paths with `.as_posix()` inside TOML basic strings so Windows backslashes (`C:\Users\...`) do not trigger `tomllib.TOMLDecodeError: Invalid hex value`.

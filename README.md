@@ -190,13 +190,13 @@ Full documentation with interactive diagrams, mathematical reference, case studi
 
 ```bash
 # Install doc dependencies
-pip install ".[docs]"
+uv pip install ".[docs]"
 
 # Serve live documentation locally
-mkdocs serve
+uv run --no-sync mkdocs serve
 
 # Or build static HTML
-mkdocs build
+uv run --no-sync mkdocs build --strict
 ```
 
 ---
@@ -205,11 +205,11 @@ mkdocs build
 
 ```bash
 # Run unit and integration tests (including multi-reach 30-day basin simulations)
-cargo test
+cargo test -p drip-core
 ```
 
 ---
 
 ## License
 
-MIT
+Apache-2.0 — see [LICENSE](LICENSE) for details.

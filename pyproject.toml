@@ -9,7 +9,7 @@ description = "Fast, modular, physically-based hydrology engine in Rust with Pyt
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.10"
-authors = [{ name = "Kel Markert" }]
+authors = [{ name = "Overbank Labs" }]
 keywords = ["hydrology", "watershed", "runoff", "flood", "water-resources", "geospatial", "rust"]
 classifiers = [
     "Development Status :: 4 - Beta",
@@ -29,6 +29,13 @@ classifiers = [
 dependencies = [
     "numpy>=1.24",
 ]
+
+[project.urls]
+Homepage = "https://overbank-labs.github.io/drip-model/"
+Documentation = "https://overbank-labs.github.io/drip-model/"
+Repository = "https://github.com/Overbank-Labs/drip-model"
+Issues = "https://github.com/Overbank-Labs/drip-model/issues"
+Changelog = "https://github.com/Overbank-Labs/drip-model/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 ai = [

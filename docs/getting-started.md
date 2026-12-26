@@ -24,12 +24,12 @@ uv add "drip-hydrology[geo,cluster]"
 Or build from source in release mode (lean default build, or add `--features diff` to enable the optional Candle neural trainer):
 
 ```bash
-git clone https://github.com/kmarkert/drip-model.git
+git clone https://github.com/Overbank-Labs/drip-model.git
 cd drip-model
 
 uv venv
 uv pip install maturin ".[geo,cluster,ai,test,docs]"
-uv run maturin develop --release
+uv run --no-sync maturin develop --release
 ```
 
 ### 2. Smoke Test

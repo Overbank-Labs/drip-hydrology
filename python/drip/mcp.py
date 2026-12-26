@@ -61,7 +61,7 @@ def handle_request(req: dict) -> dict:
             "id": req_id,
             "result": {
                 "protocolVersion": "2024-11-05",
-                "serverInfo": {"name": "drip-hydrology-mcp", "version": "0.1.0"},
+                "serverInfo": {"name": "drip-hydrology-mcp", "version": drip.__version__},
                 "capabilities": {"tools": {}},
             },
         }
