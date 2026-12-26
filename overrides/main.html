@@ -1,0 +1,96 @@
+{% extends "base.html" %}
+
+{% block extrahead %}
+  {{ super() }}
+  <link rel="apple-touch-icon" href="{{ 'assets/brand/apple-touch-icon.png' | url }}">
+  <meta name="theme-color" content="#05183a">
+  <meta property="og:site_name" content="drip — Overbank Labs">
+  <meta property="og:title" content="{% if page and page.title and not (page.is_homepage or page.url == '' or (page.file and page.file.src_uri == 'index.md')) %}{{ page.title }} — {% endif %}drip Hydrology Engine">
+  <meta property="og:description" content="{{ config.site_description }}">
+  <meta property="og:image" content="{{ config.site_url }}assets/brand/og-image.jpg">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+{% endblock %}
+
+{% block hero %}
+  {% if page and (page.is_homepage or page.url == "" or (page.file and page.file.src_uri == "index.md")) %}
+    <section class="ob-hero bg-overbank" aria-labelledby="ob-hero-title">
+      <div class="ob-hero__contours" aria-hidden="true">
+        <svg class="ob-hero__contours-svg" viewBox="0 0 800 500" preserveAspectRatio="xMidYMid slice">
+          <ellipse cx="170" cy="430" rx="60" ry="40" fill="none" stroke="white" stroke-width="1" />
+          <ellipse cx="170" cy="430" rx="145" ry="102" fill="none" stroke="white" stroke-width="1" />
+          <ellipse cx="170" cy="430" rx="230" ry="164" fill="none" stroke="white" stroke-width="1" />
+          <ellipse cx="170" cy="430" rx="315" ry="226" fill="none" stroke="white" stroke-width="1" />
+          <ellipse cx="170" cy="430" rx="400" ry="288" fill="none" stroke="white" stroke-width="1" />
+          <ellipse cx="170" cy="430" rx="485" ry="350" fill="none" stroke="white" stroke-width="1" />
+          <ellipse cx="170" cy="430" rx="570" ry="412" fill="none" stroke="white" stroke-width="1" />
+        </svg>
+      </div>
+
+      <div class="md-grid ob-hero__inner">
+        <div class="ob-hero__content">
+          <p class="ob-hero__eyebrow">
+            <a href="https://overbanklabs.ai" target="_blank" rel="noopener">Overbank Labs</a>
+            <span aria-hidden="true">&middot;</span>
+            <span>Open-Source Hydrology Engine</span>
+          </p>
+          <h1 id="ob-hero-title" class="ob-hero__title">
+            Modular hydrology, <span class="ob-hero__accent">engineered for speed.</span>
+          </h1>
+          <p class="ob-hero__subtitle">
+            <code>drip</code> is a physically-based hydrology engine compiled in Rust with zero-copy NumPy bindings.
+            Mix twelve process stages across lumped, distributed DAG, or 2D raster domains with strict mass conservation.
+          </p>
+
+          <div class="ob-hero__actions">
+            <a href="{{ 'getting-started/' | url }}" class="ob-btn ob-btn--primary">
+              Get Started
+            </a>
+            <a href="{{ 'verification/overview/' | url }}" class="ob-btn ob-btn--secondary-dark">
+              Verification Matrix
+            </a>
+            <code class="ob-hero__install" aria-label="Install command">uv add drip-hydrology</code>
+          </div>
+
+          <dl class="ob-hero__stats">
+            <div class="ob-hero__stat">
+              <dt>Process Stages</dt>
+              <dd>12 Modular</dd>
+            </div>
+            <div class="ob-hero__stat">
+              <dt>Model Presets</dt>
+              <dd>7 Canonical</dd>
+            </div>
+            <div class="ob-hero__stat">
+              <dt>Mass Audit</dt>
+              <dd>&lt; 10<sup>&minus;12</sup> m&sup3;</dd>
+            </div>
+            <div class="ob-hero__stat">
+              <dt>Runtime Core</dt>
+              <dd>Rust + Rayon</dd>
+            </div>
+          </dl>
+        </div>
+      </div>
+
+      <div class="ob-hero__waves" aria-hidden="true">
+        <svg viewBox="0 0 2880 110" preserveAspectRatio="none" class="ob-wave ob-wave--back">
+          <path d="M0 60 C120 85 240 85 360 60 S600 35 720 60 S960 85 1080 60 S1320 35 1440 60 S1680 85 1800 60 S2040 35 2160 60 S2400 85 2520 60 S2760 35 2880 60 V110H0Z" fill="currentColor" />
+        </svg>
+        <svg viewBox="0 0 2880 110" preserveAspectRatio="none" class="ob-wave ob-wave--front">
+          <path d="M0 60 C120 85 240 85 360 60 S600 35 720 60 S960 85 1080 60 S1320 35 1440 60 S1680 85 1800 60 S2040 35 2160 60 S2400 85 2520 60 S2760 35 2880 60 V110H0Z" fill="currentColor" />
+        </svg>
+      </div>
+    </section>
+  {% endif %}
+{% endblock %}
+
+{% block content %}
+  {% if page and (page.is_homepage or page.url == "" or (page.file and page.file.src_uri == "index.md")) %}
+    {{ page.content }}
+  {% else %}
+    {{ super() }}
+  {% endif %}
+{% endblock %}

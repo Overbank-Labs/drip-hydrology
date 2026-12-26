@@ -1,0 +1,93 @@
+{#- Overbank Labs branded footer preserving Material prev/next navigation -#}
+<footer class="md-footer ob-footer">
+  {% if "navigation.footer" in features %}
+    {% if page.previous_page or page.next_page %}
+      {% if page.meta and page.meta.hide %}
+        {% set hidden = "hidden" if "footer" in page.meta.hide %}
+      {% endif %}
+      <nav class="md-footer__inner md-grid" aria-label="{{ lang.t('footer') }}" {{ hidden }}>
+        {% if page.previous_page %}
+          {% set direction = lang.t("footer.previous") %}
+          <a href="{{ page.previous_page.url | url }}" class="md-footer__link md-footer__link--prev" aria-label="{{ direction }}: {{ page.previous_page.title | e }}">
+            <div class="md-footer__button md-icon">
+              {% set icon = config.theme.icon.previous or "material/arrow-left" %}
+              {% include ".icons/" ~ icon ~ ".svg" %}
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                {{ direction }}
+              </span>
+              <div class="md-ellipsis">
+                {{ page.previous_page.title }}
+              </div>
+            </div>
+          </a>
+        {% endif %}
+        {% if page.next_page %}
+          {% set direction = lang.t("footer.next") %}
+          <a href="{{ page.next_page.url | url }}" class="md-footer__link md-footer__link--next" aria-label="{{ direction }}: {{ page.next_page.title | e }}">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                {{ direction }}
+              </span>
+              <div class="md-ellipsis">
+                {{ page.next_page.title }}
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              {% set icon = config.theme.icon.next or "material/arrow-right" %}
+              {% include ".icons/" ~ icon ~ ".svg" %}
+            </div>
+          </a>
+        {% endif %}
+      </nav>
+    {% endif %}
+  {% endif %}
+
+  <div class="ob-footer__brand">
+    <div class="md-grid ob-footer__brand-inner">
+      <div class="ob-footer__identity">
+        <a href="https://overbanklabs.ai" class="ob-footer__logo-link" target="_blank" rel="noopener">
+          <img src="{{ 'assets/brand/logo.png' | url }}" alt="Overbank Labs" class="ob-footer__logo" width="40" height="40">
+          <span class="ob-footer__wordmark">
+            <span class="ob-footer__company">Overbank Labs</span>
+            <span class="ob-footer__tagline">AI for Hydrology &amp; Flood Intelligence</span>
+          </span>
+        </a>
+        <p class="ob-footer__blurb">
+          <code>drip-hydrology</code> is maintained by Overbank Labs under the Apache-2.0 license.
+        </p>
+      </div>
+
+      <div class="ob-footer__columns">
+        <div class="ob-footer__col">
+          <h3>Documentation</h3>
+          <ul>
+            <li><a href="{{ 'getting-started/' | url }}">Getting Started</a></li>
+            <li><a href="{{ 'concepts/presets/' | url }}">Model Presets</a></li>
+            <li><a href="{{ 'verification/overview/' | url }}">Verification Matrix</a></li>
+            <li><a href="{{ 'reference/python-api/' | url }}">Python API</a></li>
+          </ul>
+        </div>
+        <div class="ob-footer__col">
+          <h3>Overbank Labs</h3>
+          <ul>
+            <li><a href="https://overbanklabs.ai" target="_blank" rel="noopener">overbanklabs.ai</a></li>
+            <li><a href="https://github.com/Overbank-Labs/drip-hydrology" target="_blank" rel="noopener">GitHub Repository</a></li>
+            <li><a href="https://github.com/Overbank-Labs/drip-hydrology/issues" target="_blank" rel="noopener">Issue Tracker</a></li>
+            <li><a href="https://pypi.org/project/drip-hydrology/" target="_blank" rel="noopener">PyPI Package</a></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      {% include "partials/copyright.html" %}
+      {% if config.extra.social %}
+        {% include "partials/social.html" %}
+      {% endif %}
+    </div>
+  </div>
+</footer>

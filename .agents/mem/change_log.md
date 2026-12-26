@@ -6,6 +6,13 @@ All structural modifications, feature additions, and bug fixes must be recorded 
 
 ## [Unreleased / Recent Updates]
 
+### Overbank Labs Brand Alignment & Docs UI Redesign
+- Copied official Overbank Labs brand assets (`logo.png`, `favicon-32.png`, `apple-touch-icon.png`, `og-image.jpg`) into `docs/assets/brand/` and wired them in `mkdocs.yml` and `overrides/main.html`.
+- Added Overbank Labs design token stylesheet (`docs/stylesheets/extra.css`) implementing the exact `river-*` (`#05183a`), `tide-*` (`#00c3da` / AA-compliant `#007e91` & `#5fd8e6`), `node-*`, `surface`, and `.bg-overbank` (`135deg`) palette across both light and dark (`slate` → Deep Ocean Blue) modes, Space Grotesk display + Inter body + JetBrains Mono typography, Overbank blue-to-cyan Mermaid diagram theming, WCAG AA/AAA button contrast, `@media (prefers-reduced-motion: reduce)`, and `@media (forced-colors: active)` support.
+- Added MkDocs theme overrides (`overrides/main.html`, `overrides/partials/footer.html`) delivering the `.bg-overbank` homepage hero with concentric contours, dual-layer wave transition, 4-stat glass bar, and Overbank Labs dark navy footer.
+- Upgraded `docs/index.md` with balanced 2×2 navigation cards, 3×2 Design Principles cards, tabbed Python/CLI quickstart, and bottom `.bg-overbank` CTA band; updated `docs/js/katex.js` for Material `navigation.instant` (`document$.subscribe`), enabled sticky tabs & instant nav in `mkdocs.yml`, and added `overrides/**` to `.github/workflows/docs.yml` deploy triggers.
+- Recorded Decision 52 in `.agents/mem/decisions.md`.
+
 ### Custom Docs Domain (`https://drip.overbanklabs.ai/`) & Auto-Deploy Workflow
 - Set `site_url: https://drip.overbanklabs.ai/`, Overbank Labs copyright, and social links in `mkdocs.yml`.
 - Updated `.github/workflows/docs.yml` to automatically deploy GitHub Pages on pushes to `main` touching `docs/**`, `mkdocs.yml`, `python/drip/**`, or `.github/workflows/docs.yml` (retaining manual `workflow_dispatch`).

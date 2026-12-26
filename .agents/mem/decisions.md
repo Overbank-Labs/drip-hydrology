@@ -393,3 +393,11 @@ This file records the rationale behind key engineering and hydrological modeling
   - Reuses the existing GitHub Actions Pages pipeline with zero external hosting services, automatic Let's Encrypt TLS, and automatic redirection from `overbank-labs.github.io/drip-hydrology/`.
   - Per-project subdomains under `overbanklabs.ai` scale cleanly across future Overbank Labs repositories without requiring a shared reverse proxy or monorepo docs hub, while `drip.overbanklabs.ai` stays short and matches `import drip` / `drip` CLI.
   - Because `actions/deploy-pages` ignores repo `CNAME` files, the custom domain is configured in GitHub repository Pages settings, while `site_url` in `mkdocs.yml` ensures canonical URLs and `sitemap.xml` resolve to `https://drip.overbanklabs.ai/`.
+
+---
+
+## 52. Overbank Labs Visual Identity Alignment for MkDocs (`drip.overbanklabs.ai`)
+- **Decision**: Align the Material for MkDocs theme (`mkdocs.yml`, `docs/stylesheets/extra.css`, `overrides/main.html`, `overrides/partials/footer.html`) with the Overbank Labs website design system (`overbank-style`): Deep Ocean Blue (`#05183a`) chrome/dark canvas, Vibrant Cyan (`#00c3da`) accents and primary buttons (with `#05183a` dark text for WCAG AAA contrast, never white text on cyan), AA-compliant `tide-600`/`tide-700` links on white (`tide-300` on dark navy), Space Grotesk display headings + Inter body + JetBrains Mono code, official brand PNG/OG assets, blue-to-cyan Mermaid diagram tokens (eliminating default purple), and `.bg-overbank` homepage hero with concentric contours and dual-layer wave divider.
+- **Rationale**:
+  - Creates seamless brand continuity between `https://overbanklabs.ai` and `https://drip.overbanklabs.ai` without abandoning MkDocs' fast static build, KaTeX math, `mkdocstrings`, or search.
+  - Using CSS custom properties (`:root` + `[data-md-color-scheme]`), explicit `color-scheme`, `prefers-reduced-motion`, and `forced-colors` rules keeps the theme maintainable and accessible across light, dark, and high-contrast environments.
