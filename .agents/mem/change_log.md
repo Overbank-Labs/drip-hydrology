@@ -6,6 +6,12 @@ All structural modifications, feature additions, and bug fixes must be recorded 
 
 ## [Unreleased / Recent Updates]
 
+### Custom Docs Domain (`https://drip.overbanklabs.ai/`) & Auto-Deploy Workflow
+- Set `site_url: https://drip.overbanklabs.ai/`, Overbank Labs copyright, and social links in `mkdocs.yml`.
+- Updated `.github/workflows/docs.yml` to automatically deploy GitHub Pages on pushes to `main` touching `docs/**`, `mkdocs.yml`, `python/drip/**`, or `.github/workflows/docs.yml` (retaining manual `workflow_dispatch`).
+- Updated `Homepage` and `Documentation` URLs in `pyproject.toml`, `homepage` in `crates/drip-core/Cargo.toml`, and added the hosted docs link to `README.md`.
+- Recorded Decision 51 in `.agents/mem/decisions.md`.
+
 ### Repository Rename (`Overbank-Labs/drip-hydrology`) & `v0.x` Versioning Strategy
 - Renamed GitHub repository from `Overbank-Labs/drip-model` to `Overbank-Labs/drip-hydrology` for 1:1 alignment with the `drip-hydrology` PyPI package (keeping `import drip`, `drip` CLI, and `drip-core` crate).
 - Updated `origin` remote and all repository/documentation URLs across `crates/drip-core/Cargo.toml`, `crates/drip-py/Cargo.toml`, `pyproject.toml`, `mkdocs.yml`, `docs/getting-started.md`, `docs/guides/ai-and-mcp.md`, and `AGENTS.md`.

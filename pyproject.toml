@@ -31,8 +31,8 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://overbank-labs.github.io/drip-hydrology/"
-Documentation = "https://overbank-labs.github.io/drip-hydrology/"
+Homepage = "https://drip.overbanklabs.ai/"
+Documentation = "https://drip.overbanklabs.ai/"
 Repository = "https://github.com/Overbank-Labs/drip-hydrology"
 Issues = "https://github.com/Overbank-Labs/drip-hydrology/issues"
 Changelog = "https://github.com/Overbank-Labs/drip-hydrology/blob/main/CHANGELOG.md"

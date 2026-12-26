@@ -186,7 +186,7 @@ drip examples/paint_rock.toml
 
 ## Documentation
 
-Full documentation with interactive diagrams, mathematical reference, case studies, and Python API reference is built with Material for MkDocs:
+Full documentation—including interactive diagrams, mathematical reference, verification benchmarks, case studies, and Python API reference—is hosted at **[drip.overbanklabs.ai](https://drip.overbanklabs.ai)** and built with Material for MkDocs:
 
 ```bash
 # Install doc dependencies

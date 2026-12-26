@@ -384,3 +384,12 @@ This file records the rationale behind key engineering and hydrological modeling
 - **Rationale**:
   - Bare `drip` is already taken on PyPI; aligning the GitHub repository name with `drip-hydrology` eliminates the repo/package naming discrepancy while keeping hydrology-specific discoverability (unlike generic `"model"`).
   - Staying in `v0.x` accurately communicates that the project is new and rapidly evolving, allowing ergonomic API iterations without violating the strict SemVer stability promise implied by `1.0.0`.
+
+---
+
+## 51. Custom Documentation Subdomain (`https://drip.overbanklabs.ai/`) on GitHub Pages
+- **Decision**: Host the Material for MkDocs documentation site on GitHub Pages via GitHub Actions (`actions/deploy-pages@v4`) under the company custom subdomain **`https://drip.overbanklabs.ai/`**, auto-deploying on pushes to `main` affecting docs or Python docstrings, and pointing package metadata (`pyproject.toml`, `crates/drip-core/Cargo.toml`) to that domain.
+- **Rationale**:
+  - Reuses the existing GitHub Actions Pages pipeline with zero external hosting services, automatic Let's Encrypt TLS, and automatic redirection from `overbank-labs.github.io/drip-hydrology/`.
+  - Per-project subdomains under `overbanklabs.ai` scale cleanly across future Overbank Labs repositories without requiring a shared reverse proxy or monorepo docs hub, while `drip.overbanklabs.ai` stays short and matches `import drip` / `drip` CLI.
+  - Because `actions/deploy-pages` ignores repo `CNAME` files, the custom domain is configured in GitHub repository Pages settings, while `site_url` in `mkdocs.yml` ensures canonical URLs and `sitemap.xml` resolve to `https://drip.overbanklabs.ai/`.
