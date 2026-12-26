@@ -105,10 +105,10 @@
 
 ---
 
-## 3. Active & Upcoming Milestones (Approved v1.0 Release Roadmap)
+## 3. Active & Upcoming Milestones (v0.x Stabilization → Future v1.0 Roadmap)
 
 Target audience: Applied hydrologists & geospatial/cloud scientists + water resources engineers.
-Release strategy: Develop all phases privately on `main` and publish once at **`v1.0.0`** to PyPI (Linux manylinux x86_64/aarch64, macOS arm64/x86_64, Windows x64; Python 3.10–3.13) and `crates.io` (`drip-core`), using **`uv`** as the standard package manager.
+Release strategy: Publish under **`Overbank-Labs/drip-hydrology`** as **`v0.x`** (`0.1.0` → `0.2.0`+) on PyPI (`drip-hydrology`, Linux manylinux x86_64/aarch64, macOS arm64/x86_64, Windows x64; Python 3.10–3.13) and `crates.io` (`drip-core`) while the public API evolves rapidly; reserve **`v1.0.0`** for full SemVer stability commitment. Standard package manager: **`uv`**.
 
 ### Phase 1 — Foundation, API Ergonomics & Packaging Skeleton
 - [x] Feature-gate `δ-drip` (`candle-core` / `candle-nn`) behind optional Cargo feature `diff` so default v1.0 wheels stay lean and fast to build.

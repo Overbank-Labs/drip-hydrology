@@ -86,7 +86,7 @@ Add the server entry to your client configuration file (e.g., `claude_desktop_co
 {
   "mcpServers": {
     "drip": {
-      "command": "/path/to/drip-model/.venv/bin/drip-mcp"
+      "command": "/path/to/drip-hydrology/.venv/bin/drip-mcp"
     }
   }
 }

@@ -24,8 +24,8 @@ uv add "drip-hydrology[geo,cluster]"
 Or build from source in release mode (lean default build, or add `--features diff` to enable the optional Candle neural trainer):
 
 ```bash
-git clone https://github.com/Overbank-Labs/drip-model.git
-cd drip-model
+git clone https://github.com/Overbank-Labs/drip-hydrology.git
+cd drip-hydrology
 
 uv venv
 uv pip install maturin ".[geo,cluster,ai,test,docs]"

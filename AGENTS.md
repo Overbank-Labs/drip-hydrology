@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Context and operational guidelines for agents working on `drip-model`.
+Context and operational guidelines for agents working on `drip-hydrology`.
 
 ---
 

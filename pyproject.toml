@@ -31,11 +31,11 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://overbank-labs.github.io/drip-model/"
-Documentation = "https://overbank-labs.github.io/drip-model/"
-Repository = "https://github.com/Overbank-Labs/drip-model"
-Issues = "https://github.com/Overbank-Labs/drip-model/issues"
-Changelog = "https://github.com/Overbank-Labs/drip-model/blob/main/CHANGELOG.md"
+Homepage = "https://overbank-labs.github.io/drip-hydrology/"
+Documentation = "https://overbank-labs.github.io/drip-hydrology/"
+Repository = "https://github.com/Overbank-Labs/drip-hydrology"
+Issues = "https://github.com/Overbank-Labs/drip-hydrology/issues"
+Changelog = "https://github.com/Overbank-Labs/drip-hydrology/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 ai = [

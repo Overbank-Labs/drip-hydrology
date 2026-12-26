@@ -6,6 +6,11 @@ All structural modifications, feature additions, and bug fixes must be recorded 
 
 ## [Unreleased / Recent Updates]
 
+### Repository Rename (`Overbank-Labs/drip-hydrology`) & `v0.x` Versioning Strategy
+- Renamed GitHub repository from `Overbank-Labs/drip-model` to `Overbank-Labs/drip-hydrology` for 1:1 alignment with the `drip-hydrology` PyPI package (keeping `import drip`, `drip` CLI, and `drip-core` crate).
+- Updated `origin` remote and all repository/documentation URLs across `crates/drip-core/Cargo.toml`, `crates/drip-py/Cargo.toml`, `pyproject.toml`, `mkdocs.yml`, `docs/getting-started.md`, `docs/guides/ai-and-mcp.md`, and `AGENTS.md`.
+- Recorded Decision 50 in `.agents/mem/decisions.md` and updated `.agents/mem/plan.md` to ship initial public releases under `v0.x` before committing to `v1.0.0` SemVer stability.
+
 ### Overbank-Labs Org Transfer & Pre-v1.0 Packaging Polish
 - Updated repository URLs, documentation author/repo links, and package metadata from `KMarkert/drip-model` to `Overbank-Labs/drip-model` across `mkdocs.yml`, `docs/getting-started.md`, `pyproject.toml` (`[project.urls]`), `crates/drip-core/Cargo.toml`, and `crates/drip-py/Cargo.toml`.
 - Fixed `README.md` license footer (`MIT` → `Apache-2.0` matching `LICENSE` and manifests) and updated docs commands to `uv`.

@@ -376,3 +376,11 @@ This file records the rationale behind key engineering and hydrological modeling
 - **Rationale**:
   - Mass conservation alone does not prove process equations yield correct flux magnitudes or timing. Writing closed-form textbook verification tests (`tests/test_physics_analytical.py`) directly surfaced and eliminated subtle deviations in FAO-56 daily VPD and inverted Feddes $h_3(T_p)$ endpoints.
   - Exposing both verified tolerances and remaining post-1.0 benchmarks (external `Wflow.jl` golden outputs and large-sample CAMELS) in user-facing documentation gives hydrologists transparent, reproducible evidence for model trust.
+
+---
+
+## 50. `Overbank-Labs/drip-hydrology` Naming Alignment & `v0.x` Pre-1.0 Release Strategy (Amends Decision 48)
+- **Decision**: Rename the GitHub repository from `Overbank-Labs/drip-model` to **`Overbank-Labs/drip-hydrology`** for 1:1 alignment with the PyPI distribution `drip-hydrology` (retaining `import drip`, CLI `drip`, and `crates.io` `drip-core`), and publish initial releases under **`v0.x`** (`0.1.0`, `0.2.0`, ...) rather than jumping straight to `v1.0.0`.
+- **Rationale**:
+  - Bare `drip` is already taken on PyPI; aligning the GitHub repository name with `drip-hydrology` eliminates the repo/package naming discrepancy while keeping hydrology-specific discoverability (unlike generic `"model"`).
+  - Staying in `v0.x` accurately communicates that the project is new and rapidly evolving, allowing ergonomic API iterations without violating the strict SemVer stability promise implied by `1.0.0`.

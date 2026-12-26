@@ -3,7 +3,7 @@ name = "drip-py"
 version = "0.1.0"
 edition = "2021"
 license = "Apache-2.0"
-repository = "https://github.com/Overbank-Labs/drip-model"
+repository = "https://github.com/Overbank-Labs/drip-hydrology"
 
 [lib]
 name = "_drip"
