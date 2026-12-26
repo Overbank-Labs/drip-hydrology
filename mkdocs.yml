@@ -1,6 +1,6 @@
 site_name: drip
 site_url: https://drip.overbanklabs.ai/
-site_description: Fast, modular, physically-based hydrology playground in Rust with Python bindings and AI assistance
+site_description: Modular, physically-based hydrology engine in Rust and Python for watershed simulation, calibration, and flood modeling
 site_author: Overbank Labs
 copyright: Copyright &copy; 2026 <a href="https://overbanklabs.ai">Overbank Labs</a>
 repo_url: https://github.com/Overbank-Labs/drip-hydrology

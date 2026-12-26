@@ -31,47 +31,27 @@
 
       <div class="md-grid ob-hero__inner">
         <div class="ob-hero__content">
-          <p class="ob-hero__eyebrow">
-            <a href="https://overbanklabs.ai" target="_blank" rel="noopener">Overbank Labs</a>
-            <span aria-hidden="true">&middot;</span>
-            <span>Open-Source Hydrology Engine</span>
-          </p>
           <h1 id="ob-hero-title" class="ob-hero__title">
-            Modular hydrology, <span class="ob-hero__accent">engineered for speed.</span>
+            Modular watershed modeling, <span class="ob-hero__accent">built for speed.</span>
           </h1>
           <p class="ob-hero__subtitle">
-            <code>drip</code> is a physically-based hydrology engine compiled in Rust with zero-copy NumPy bindings.
-            Mix twelve process stages across lumped, distributed DAG, or 2D raster domains with strict mass conservation.
+            <code>drip</code> is an open-source hydrology engine written in Rust and run from Python.
+            Combine physical modules for snow, soil moisture, groundwater, and channel routing across single catchments, river networks, or gridded basins.
           </p>
 
           <div class="ob-hero__actions">
             <a href="{{ 'getting-started/' | url }}" class="ob-btn ob-btn--primary">
-              Get Started
+              Get started
             </a>
             <a href="{{ 'verification/overview/' | url }}" class="ob-btn ob-btn--secondary-dark">
-              Verification Matrix
+              View benchmarks
             </a>
-            <code class="ob-hero__install" aria-label="Install command">uv add drip-hydrology</code>
           </div>
 
-          <dl class="ob-hero__stats">
-            <div class="ob-hero__stat">
-              <dt>Process Stages</dt>
-              <dd>12 Modular</dd>
-            </div>
-            <div class="ob-hero__stat">
-              <dt>Model Presets</dt>
-              <dd>7 Canonical</dd>
-            </div>
-            <div class="ob-hero__stat">
-              <dt>Mass Audit</dt>
-              <dd>&lt; 10<sup>&minus;12</sup> m&sup3;</dd>
-            </div>
-            <div class="ob-hero__stat">
-              <dt>Runtime Core</dt>
-              <dd>Rust + Rayon</dd>
-            </div>
-          </dl>
+          <p class="ob-hero__install-line">
+            <span>Install:</span>
+            <code class="ob-hero__install">uv add drip-hydrology</code>
+          </p>
         </div>
       </div>
 
