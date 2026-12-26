@@ -6,6 +6,10 @@ All structural modifications, feature additions, and bug fixes must be recorded 
 
 ## [Unreleased / Recent Updates]
 
+### Apache 2.0 License Headers
+- Added the `Copyright 2026 Overbank Labs LLC` Apache 2.0 license header to all 78 applicable comment-capable source, test, template, config, and workflow files (`*.py`, `*.rs`, `*.js`, `*.css`, `*.html`, `*.toml`, `*.yml`) using each format's native comment syntax (`#`, `//`, `/* */`, and Jinja `{#- -#}` for MkDocs templates).
+- Preserved Python shebangs (`#!/usr/bin/env python3`) and Rust inner doc comments (`//!`). Left Markdown docs, lockfiles (`Cargo.lock`, `uv.lock`), JSON/GeoJSON data files, images, `LICENSE`, and `.gitignore` unchanged.
+
 ### Overbank Labs Brand Alignment & Docs UI Redesign
 - Copied official Overbank Labs brand assets (`logo.png`, `favicon-32.png`, `apple-touch-icon.png`, `og-image.jpg`) into `docs/assets/brand/` and wired them in `mkdocs.yml` and `overrides/main.html`.
 - Added Overbank Labs design token stylesheet (`docs/stylesheets/extra.css`) implementing the exact `river-*` (`#05183a`), `tide-*` (`#00c3da` / AA-compliant `#007e91` & `#5fd8e6`), `node-*`, `surface`, and `.bg-overbank` (`135deg`) palette across both light and dark (`slate` → Deep Ocean Blue) modes, Space Grotesk display + Inter body + JetBrains Mono typography, Overbank blue-to-cyan Mermaid diagram theming, WCAG AA/AAA button contrast, `68ch` prose measure, asymmetric heading rhythm, `tabular-nums` tables, dark-mode optical spacing, themed `::selection`/scrollbars, `@media (prefers-reduced-motion: reduce)`, and `@media (forced-colors: active)` support.
