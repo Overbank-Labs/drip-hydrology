@@ -6,6 +6,16 @@ All structural modifications, feature additions, and bug fixes must be recorded 
 
 ## [Unreleased / Recent Updates]
 
+### CI macOS Capacity Mitigation & Pre-Release Workflow Fixes
+- `.github/workflows/ci.yml`: Switched macOS CI runner from `macos-latest` (saturated ARM64 pool causing 15-minute `not acquired by Runner of type hosted` timeouts on 3 of 6 recent runs, including run `52345052068`) to `macos-15-intel`.
+- `.github/workflows/release.yml`:
+  - Replaced retired `macos-14` runner (retired Nov 2, 2026) with `macos-15` (`aarch64-apple-darwin`) and `macos-15-intel` (`x86_64-apple-darwin`).
+  - Added multi-version `actions/setup-python@v5` (`3.10`, `3.11`, `3.12`, `3.13`) to `build-macos` and `build-windows` (with `architecture: x64` on Windows) so `--find-interpreter` builds wheels for all supported CPython versions instead of only the single default runner Python.
+  - Explicitly targeted `/opt/python/cp310-cp310`–`cp313-cp313` interpreters in `build-linux` to prevent `manylinux` containers from attempting incompatible Python 3.14+/PyPy builds against PyO3 0.23.
+- `pyproject.toml`: Constrained `requires-python = ">=3.10,<3.14"` to match `pyo3 = "0.23"` support limits and package classifiers until a future PyO3 upgrade adds Python 3.14+ support.
+- `Cargo.lock`: Updated yanked `serde`, `serde_core`, and `serde_derive` from `1.0.229` to `1.0.230` so `cargo package --locked` / `cargo publish --locked` runs with zero warnings.
+- Recorded Decision 54 in `.agents/mem/decisions.md`.
+
 ### Rename Rust Core Crate (`drip-core` → `drip-hydrology`)
 - Renamed `crates/drip-core/` to `crates/drip-hydrology/` and updated package name and `docs.rs` URL in `crates/drip-hydrology/Cargo.toml` (`drip-hydrology`), root `Cargo.toml`, `Cargo.lock`, `crates/drip-py/Cargo.toml`, `crates/drip-py/src/lib.rs`, and `crates/drip-hydrology/tests/basin_simulation.rs`.
 - Updated CI/release workflows (`.github/workflows/ci.yml`, `.github/workflows/release.yml`), `CHANGELOG.md`, `README.md`, `docs/verification/overview.md`, `docs/guides/differentiable-neural.md`, and `AGENTS.md`.

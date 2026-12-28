@@ -409,3 +409,12 @@ This file records the rationale behind key engineering and hydrological modeling
 - **Rationale**:
   - Eliminates all cross-registry naming ambiguity prior to the first public `crates.io` release (where crate names are permanent once published): GitHub, PyPI, and `crates.io` all share the exact identifier `drip-hydrology`.
   - Since `drip-cli` was retired and `drip-py` is an internal PyO3 binding crate not published to `crates.io`, `drip-hydrology` is the sole public Rust library crate.
+
+---
+
+## 54. CI macOS Runner Pool Isolation, Release Multi-Python Matrix, and `requires-python <3.14` Guard
+- **Decision**: Route routine macOS CI builds (`.github/workflows/ci.yml`) to `macos-15-intel`; migrate `.github/workflows/release.yml` off retired `macos-14` to native `macos-15` (`aarch64-apple-darwin`) and `macos-15-intel` (`x86_64-apple-darwin`) with explicit `actions/setup-python@v5` for Python `3.10`–`3.13` on macOS/Windows and explicit CPython `cp310`–`cp313` paths in `manylinux` Linux builds; and constrain `requires-python = ">=3.10,<3.14"` in `pyproject.toml`.
+- **Rationale**:
+  - GitHub-hosted `macos-latest` ARM64 pools hit repeated 15-minute runner acquisition timeouts (`The job was not acquired by Runner of type hosted even after multiple attempts`), causing 3 of 6 recent CI runs to fail with zero steps executed despite passing all Linux and Windows tests. Using `macos-15-intel` in routine CI uses the less congested Intel runner pool while `release.yml` continues shipping native Apple Silicon wheels on `macos-15`.
+  - GitHub retired `macos-14` on November 2, 2026, which would fail `build-macos` immediately on release tagging; and without `actions/setup-python` on macOS/Windows, `--find-interpreter` only discovers one preinstalled Python rather than 3.10–3.13.
+  - `crates/drip-py` pins `pyo3 = "0.23.5"`, whose maximum supported CPython minor version is `3.13`. Constraining `requires-python = ">=3.10,<3.14"` and pinning CPython `3.10`–`3.13` prevents `manylinux` wheel builds and user sdist installs on Python 3.14+ from failing with PyO3 version-ceiling errors until a follow-up upgrade to PyO3 ≥ 0.25.

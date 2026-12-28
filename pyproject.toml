@@ -22,7 +22,7 @@ version = "0.1.0"
 description = "Fast, modular, physically-based hydrology engine in Rust with Python bindings"
 readme = "README.md"
 license = { file = "LICENSE" }
-requires-python = ">=3.10"
+requires-python = ">=3.10,<3.14"
 authors = [{ name = "Overbank Labs" }]
 keywords = ["hydrology", "watershed", "runoff", "flood", "water-resources", "geospatial", "rust"]
 classifiers = [
