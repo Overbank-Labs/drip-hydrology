@@ -134,9 +134,9 @@ Release strategy: Publish under **`Overbank-Labs/drip-hydrology`** as **`v0.x`**
 - [x] **`drip.io` & `drip.geo` (`[geo]` extra)**: Re-export REST connectors under `drip.io`; add georeferenced `xarray.Dataset` adapters, chunked cloud Zarr streaming (`time_chunk`), and optional GeoTIFF/GeoParquet loaders while keeping core strictly NumPy-only.
 - [x] **Hydrological Sub-Basin DAG Cluster Partitioner (`drip.cluster`)**: Partition large river networks into independent sub-basin `Model` units passing only 1D boundary hydrographs (`Q(t)`) across threads, `multiprocessing` (`spawn`), Dask, or Ray (zero MPI dependency).
 
-### Phase 5 — Multi-Climate Validation & `v1.0.0` Release Preparation
+### Phase 5 — Multi-Climate Validation & `v0.1.0` Public Release
 - [x] Curated 6-regime multi-climate benchmark suite (`tests/test_v1_multiclimate_benchmarks.py`) + exact analytical/HEC-HMS CI verification + performance benchmark script.
-- [x] Finalize documentation (`mkdocs build --strict`) and prepare for `v1.0.0` tag publish on PyPI + `crates.io`.
+- [x] Finalize documentation (`mkdocs build --strict`), align ecosystem naming (`drip-hydrology` across GitHub, PyPI, `crates.io`), and publish `v0.1.0` tag to PyPI + `crates.io`.
 
 ### Post-v1.0 / v2.0 Roadmap
 - [ ] Large-sample CAMELS (671-basin) benchmark study & JOSS/EMS companion paper citing frozen `v1.0.0`.

@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-28
+
 ### Added
 - **Modular Physically-Based Hydrology Engine (`drip-hydrology`)**:
   - 12 interchangeable process stages spanning rain/snow partitioning, canopy interception (`Bucket`, `Rutter`, `Gash`, `ModifiedRutter`), snowpack & glacier dynamics (`TempIndex`, `TempIndexRad`, `EnergyBalance2Layer`, `HbvSnow`), evapotranspiration (`PenmanMonteith` FAO-56, `PriestleyTaylor`, `Hargreaves`, `Passthrough`), infiltration (`VicVariableInfiltration`, `GreenAmpt`, `CurveNumber`, `InitialConstant`, `NoahMpSchaake`, `SwatCurveNumber`, `TopmodelSaturation`, `HbvBeta`, `Richards1DFiniteVol`, `WflowSbm`), vadose percolation (`BrooksCorey`, `VanGenuchten`, `LinearBucket`, `SwatStorageRouting`, `WflowSbm`), vadose baseflow (`Arno`, `Topmodel`, `LinearReservoir`, `PowerLaw`, `WflowSbm`), overland transforms (`ScsUnitHydrograph`, `ClarkUnitHydrograph`, `CustomUnitHydrograph`, `SwatSurfaceLag`, `KinematicWave`, `Passthrough`), groundwater (`Passive`, `LinearReservoir`, `NonlinearPowerLaw`, `UnconfinedWaterTable`, `KarstDualPorosity`, `WflowSbm`), 2D lateral subsurface flow (`DarcyNetwork`, `TopographicBoussinesq`), stream–aquifer exchange (`OneWayGaining`, `RiverbedConductance`), and topological DAG reach/reservoir routing (`Muskingum`, `MuskingumCunge`, `KinematicWave`, `LumpedLag`, `ImpulseResponse`, `LevelPoolReservoir`).

@@ -6,6 +6,9 @@ All structural modifications, feature additions, and bug fixes must be recorded 
 
 ## [Unreleased / Recent Updates]
 
+### Release `v0.1.0` (PyPI & `crates.io`)
+- Stamped `## [0.1.0] - 2026-12-28` in `CHANGELOG.md` and tagged `v0.1.0` on `Overbank-Labs/drip-hydrology` to publish `drip-hydrology 0.1.0` wheels/sdist to PyPI (Trusted Publishing) and `drip-hydrology 0.1.0` crate to `crates.io`.
+
 ### CI macOS Capacity Mitigation & Pre-Release Workflow Fixes
 - `.github/workflows/ci.yml`: Switched macOS CI runner from `macos-latest` (saturated ARM64 pool causing 15-minute `not acquired by Runner of type hosted` timeouts on 3 of 6 recent runs, including run `52345052068`) to `macos-15-intel`.
 - `.github/workflows/release.yml`:
