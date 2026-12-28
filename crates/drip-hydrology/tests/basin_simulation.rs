@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use drip_core::*;
+use drip_hydrology::*;
 
 #[test]
 fn test_multi_reach_basin_all_physics_conservation() {

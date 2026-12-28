@@ -46,7 +46,7 @@ graph TD
 
 Standard hydrological equations contain non-differentiable step functions and hard min/max caps—such as freezing thresholds, canopy storage overflow, and surface ponding. These operations create zero or undefined gradients in standard automatic differentiation.
 
-In `crates/drip-core/src/diff/smooth.rs`, `drip` replaces these discontinuities with smooth surrogate operators with sharpness parameter $\beta$:
+In `crates/drip-hydrology/src/diff/smooth.rs`, `drip` replaces these discontinuities with smooth surrogate operators with sharpness parameter $\beta$:
 
 ### Smooth Gate (Heaviside Surrogate)
 Replaces temperature thresholds for precipitation phase partitioning and melt activation:

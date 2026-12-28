@@ -9,7 +9,7 @@ Hydrological models earn trust through **mathematical transparency**, **exact co
 | Tier | Objective | Verification Standard | Automated Suite |
 | :--- | :--- | :--- | :--- |
 | **Tier 1: Analytical Identity** | Confirm governing process equations match closed-form textbook and agency standards | Machine precision (`1e-10` to `1e-15`) or `< 1e-4` steady-state convergence | `tests/test_physics_analytical.py`<br>`tests/test_hms_verification.py` |
-| **Tier 2: Conservation & Invariance** | Guarantee strict water continuity ($\Delta S = P - \text{ET} - Q_{\text{out}} \pm \epsilon$) and backend determinism | `< 1e-4 m³` per run (module level `< 1e-10`); `< 1e-12` thread/chunk/cluster equivalence | `cargo test -p drip-core`<br>`tests/test_multithreading.py`<br>`tests/test_v1_geo_cluster.py` |
+| **Tier 2: Conservation & Invariance** | Guarantee strict water continuity ($\Delta S = P - \text{ET} - Q_{\text{out}} \pm \epsilon$) and backend determinism | `< 1e-4 m³` per run (module level `< 1e-10`); `< 1e-12` thread/chunk/cluster equivalence | `cargo test -p drip-hydrology`<br>`tests/test_multithreading.py`<br>`tests/test_v1_geo_cluster.py` |
 | **Tier 3: Multi-Climate & Operational Regimes** | Verify coupled hydrograph signatures across 7 presets, operational controls, and 6 hydroclimatic regimes | Realistic flood/snow/karst/arid/managed response + mass error `< 1e-4 m³` | `tests/test_model_presets.py`<br>`tests/test_v1_operational.py`<br>`tests/test_v1_multiclimate_benchmarks.py` |
 | **Tier 4: Empirical Observational Validation** | Evaluate real-world skill against USGS stream gauges and NRCS SNOTEL snow pillows | Out-of-sample split-sample KGE, NSE, Pearson $r$, and independent SWE checks | [Utah Basin & SNOTEL](../examples/utah-basin-snotel.md)<br>[Paint Rock River](../examples/paint-rock-basin.md) |
 
@@ -17,14 +17,14 @@ Hydrological models earn trust through **mathematical transparency**, **exact co
 
 ## 2. Physics Process Verification Matrix
 
-Every process option in `crates/drip-core` is audited below. Modules verified against closed-form published equations are marked **Analytical**; modules verified strictly for mass conservation and directional physics are marked transparently so users know the exact scope of current evidence.
+Every process option in `crates/drip-hydrology` is audited below. Modules verified against closed-form published equations are marked **Analytical**; modules verified strictly for mass conservation and directional physics are marked transparently so users know the exact scope of current evidence.
 
 | Process | Formulations | Governing Reference | Verification Level | Measured Tolerance / Status |
 | :--- | :--- | :--- | :--- | :--- |
 | **Evapotranspiration** | `penman_monteith` | FAO-56 Paper 56 (Eq. 6, 7–8, 12–13, 21, 38–40; Examples 17 & 18) | **Analytical** + Mass + Empirical | Exact match (`rtol < 1e-10`); matches Uccle (`3.9 mm/d`) & Cabinda (`5.6 mm/d`) |
 | **Evapotranspiration** | `hargreaves` | Hargreaves & Samani (1985) / FAO-56 Eq. 21 & 52 + diurnal solar | **Analytical** + Mass | Exact daily (`atol < 1e-10`); 24 h sub-daily integral within `< 0.5%` |
 | **Evapotranspiration** | `priestley_taylor` | Priestley & Taylor (1972) ($\alpha = 1.26$) | **Analytical** + Mass | Exact match (`atol < 1e-10`) |
-| **Root Stress** | Feddes (`wflow_sbm`) | Feddes et al. (1978) / Deltares Wflow.jl ($h_1, h_2, h_{3,\text{low/high}}, h_4$) | **Analytical** + Mass | Verified $T_p$-dependent $h_3$ stress thresholds (`crates/drip-core`) |
+| **Root Stress** | Feddes (`wflow_sbm`) | Feddes et al. (1978) / Deltares Wflow.jl ($h_1, h_2, h_{3,\text{low/high}}, h_4$) | **Analytical** + Mass | Verified $T_p$-dependent $h_3$ stress thresholds (`crates/drip-hydrology`) |
 | **Canopy** | `gash`, `bucket`, `rutter`, `modified_rutter` | Gash (1979) analytical $P'$ & Rutter drainage | **Analytical** (`gash`) + Mass (all) | Gash $P'$ & interception `atol < 1e-10`; all 4 conserve `< 1e-12` |
 | **Snowpack** | `temp_index`, `temp_index_rad` | Degree-day melt & radiation-index melt | **Analytical** + Mass + **SNOTEL** | Exact degree-day (`atol < 1e-10`); 6 NRCS SNOTEL stations mean $r = 0.946$ |
 | **Snowpack** | `energy_balance_2layer` | Shortwave + Brutsaert LW + bulk turbulent + sublimation + cold content + albedo decay | **Analytical** + Mass | Energy budget, melt, sublimation, & exponential albedo `atol < 1e-8` |
@@ -90,8 +90,8 @@ Run the full automated verification matrix from a repository checkout:
 
 ```bash
 # 1. Rust core mass-conservation, parallel, and coupled basin tests (lean & diff)
-PYO3_PYTHON=$(pwd)/.venv/bin/python cargo test -p drip-core
-PYO3_PYTHON=$(pwd)/.venv/bin/python cargo test -p drip-core --features diff
+PYO3_PYTHON=$(pwd)/.venv/bin/python cargo test -p drip-hydrology
+PYO3_PYTHON=$(pwd)/.venv/bin/python cargo test -p drip-hydrology --features diff
 
 # 2. Complete Python verification suite (analytical, HEC-HMS, operational, multi-climate, cluster)
 .venv/bin/pytest -v

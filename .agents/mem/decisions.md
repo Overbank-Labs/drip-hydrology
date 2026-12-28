@@ -401,3 +401,11 @@ This file records the rationale behind key engineering and hydrological modeling
 - **Rationale**:
   - Creates seamless brand continuity between `https://overbanklabs.ai` and `https://drip.overbanklabs.ai` without abandoning MkDocs' fast static build, KaTeX math, `mkdocstrings`, or search.
   - Using CSS custom properties (`:root` + `[data-md-color-scheme]`), explicit `color-scheme`, `prefers-reduced-motion`, and `forced-colors` rules keeps the theme maintainable and accessible across light, dark, and high-contrast environments.
+
+---
+
+## 53. Rename Core Rust Crate `drip-core` → `drip-hydrology` for 1:1 Cross-Ecosystem Parity (Amends Decision 50)
+- **Decision**: Rename the core Rust crate and workspace directory from `crates/drip-core` (`drip-core`) to **`crates/drip-hydrology` (`drip-hydrology`)**, publishing to `crates.io` as `drip-hydrology` (`use drip_hydrology::*;`) alongside PyPI `drip-hydrology` (`import drip`) and GitHub `Overbank-Labs/drip-hydrology`.
+- **Rationale**:
+  - Eliminates all cross-registry naming ambiguity prior to the first public `crates.io` release (where crate names are permanent once published): GitHub, PyPI, and `crates.io` all share the exact identifier `drip-hydrology`.
+  - Since `drip-cli` was retired and `drip-py` is an internal PyO3 binding crate not published to `crates.io`, `drip-hydrology` is the sole public Rust library crate.

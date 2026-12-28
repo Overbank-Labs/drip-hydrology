@@ -25,7 +25,7 @@ Always read and maintain the persistent memory files in `.agents/mem/` across co
     PYO3_PYTHON=$(pwd)/.venv/bin/python cargo test
     ```
 - **Rebuilding Python Bindings (Maturin)**:
-  - Run whenever modifying Rust code in `crates/drip-py` or `crates/drip-core`:
+  - Run whenever modifying Rust code in `crates/drip-py` or `crates/drip-hydrology`:
     ```bash
     PYO3_PYTHON=$(pwd)/.venv/bin/python .venv/bin/maturin develop
     ```
@@ -43,7 +43,7 @@ Always read and maintain the persistent memory files in `.agents/mem/` across co
 - **Rust Unit & Integration Tests**:
   ```bash
   PYO3_PYTHON=$(pwd)/.venv/bin/python cargo test
-  PYO3_PYTHON=$(pwd)/.venv/bin/python cargo test -p drip-core test_infiltration_mass_conservation
+  PYO3_PYTHON=$(pwd)/.venv/bin/python cargo test -p drip-hydrology test_infiltration_mass_conservation
   PYO3_PYTHON=$(pwd)/.venv/bin/python cargo test --test basin_simulation
   ```
 - **Declarative Pipeline Verification**:
@@ -56,7 +56,7 @@ Always read and maintain the persistent memory files in `.agents/mem/` across co
 
 ## 3. Monorepo Architecture & Entrypoints
 
-- `crates/drip-core`: Core simulation engine in Rust.
+- `crates/drip-hydrology`: Core simulation engine in Rust (`drip-hydrology` crate on `crates.io`).
   - `src/physics/`: Modular process formulations (`canopy`, `snow`, `et`, `infiltration`, `percolation`, `baseflow`, `groundwater`, `routing`, `transform`).
   - `src/diff/`: Differentiable Candle autograd engine and `DiffTrainer` for neural parameter estimation.
   - `src/network.rs`: Topological DAG routing, overland routing, level-set generation.

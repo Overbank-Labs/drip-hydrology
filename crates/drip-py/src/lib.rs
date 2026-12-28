@@ -16,9 +16,9 @@ use std::borrow::Cow;
 #[cfg(feature = "diff")]
 use candle_core::{Device, Tensor};
 #[cfg(feature = "diff")]
-use drip_core::diff::{DiffDripModel, DiffTrainer};
-use drip_core::parallel::{effective_threads, with_thread_pool};
-use drip_core::{
+use drip_hydrology::diff::{DiffDripModel, DiffTrainer};
+use drip_hydrology::parallel::{effective_threads, with_thread_pool};
+use drip_hydrology::{
     available_threads, export_catalog_json, for_each_aquifer_param, for_each_hru_bool_param,
     for_each_hru_f64_param, for_each_reach_f64_param, get_num_threads, is_vector_param_name,
     set_num_threads, valid_hru_param_names, AquiferParams, AquiferState, BaseflowOption,
@@ -1756,7 +1756,7 @@ impl PyModel {
                 let run_member =
                     |worker_model: &mut DripModel,
                      pset: &Vec<(String, f64)>|
-                     -> Result<drip_core::SimulationOutput, String> {
+                     -> Result<drip_hydrology::SimulationOutput, String> {
                         worker_model.reset_from_template(template);
                         for (k, v) in pset {
                             worker_model.set_param(k, *v)?;

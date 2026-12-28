@@ -6,6 +6,11 @@ All structural modifications, feature additions, and bug fixes must be recorded 
 
 ## [Unreleased / Recent Updates]
 
+### Rename Rust Core Crate (`drip-core` → `drip-hydrology`)
+- Renamed `crates/drip-core/` to `crates/drip-hydrology/` and updated package name and `docs.rs` URL in `crates/drip-hydrology/Cargo.toml` (`drip-hydrology`), root `Cargo.toml`, `Cargo.lock`, `crates/drip-py/Cargo.toml`, `crates/drip-py/src/lib.rs`, and `crates/drip-hydrology/tests/basin_simulation.rs`.
+- Updated CI/release workflows (`.github/workflows/ci.yml`, `.github/workflows/release.yml`), `CHANGELOG.md`, `README.md`, `docs/verification/overview.md`, `docs/guides/differentiable-neural.md`, and `AGENTS.md`.
+- Recorded Decision 53 in `.agents/mem/decisions.md` and updated `.agents/mem/plan.md`.
+
 ### Apache 2.0 License Headers
 - Added the `Copyright 2026 Overbank Labs LLC` Apache 2.0 license header to all 78 applicable comment-capable source, test, template, config, and workflow files (`*.py`, `*.rs`, `*.js`, `*.css`, `*.html`, `*.toml`, `*.yml`) using each format's native comment syntax (`#`, `//`, `/* */`, and Jinja `{#- -#}` for MkDocs templates).
 - Preserved Python shebangs (`#!/usr/bin/env python3`) and Rust inner doc comments (`//!`). Left Markdown docs, lockfiles (`Cargo.lock`, `uv.lock`), JSON/GeoJSON data files, images, `LICENSE`, and `.gitignore` unchanged.

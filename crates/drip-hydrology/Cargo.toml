@@ -13,7 +13,7 @@
 # limitations under the License.
 
 [package]
-name = "drip-core"
+name = "drip-hydrology"
 version = "0.1.0"
 edition = "2021"
 license = "Apache-2.0"
@@ -21,7 +21,7 @@ description = "Fast, modular, physically-based hydrology simulation engine in Ru
 readme = "../../README.md"
 repository = "https://github.com/Overbank-Labs/drip-hydrology"
 homepage = "https://drip.overbanklabs.ai/"
-documentation = "https://docs.rs/drip-core"
+documentation = "https://docs.rs/drip-hydrology"
 keywords = ["hydrology", "watershed", "simulation", "geospatial", "science"]
 categories = ["science", "simulation"]
 

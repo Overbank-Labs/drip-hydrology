@@ -14,7 +14,7 @@
 
 [workspace]
 members = [
-    "crates/drip-core",
+    "crates/drip-hydrology",
     "crates/drip-py",
 ]
 resolver = "2"

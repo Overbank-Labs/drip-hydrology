@@ -176,7 +176,7 @@ drip examples/paint_rock.toml
 `drip` maintains a four-tier verification suite documented in the [Verification & Validation Matrix](docs/verification/overview.md):
 
 1. **Analytical & Textbook Identity** (`tests/test_physics_analytical.py`, `tests/test_hms_verification.py`): Exact equation verification against FAO-56 Penman-Monteith (Examples 17 & 18), Hargreaves + diurnal solar integration, Priestley-Taylor, USACE HEC-HMS (SCS CN, Initial & Constant, Clark UH, SCS 484 UH, Muskingum), Mein-Larson Green-Ampt, VIC-3L, SWAT CN, Noah-MP Schaake, HBV-$\beta$, TOPMODEL, 2-Layer Energy Balance Snow + Albedo Decay, Brooks-Corey, Mualem–van Genuchten, ARNO baseflow, Dupuit-Forchheimer Darcy, MODFLOW RIV conductance, Manning Kinematic Wave, Muskingum-Cunge, Level-Pool Weir/Orifice hydraulics, and Gash Canopy interception.
-2. **Strict Mass Conservation & Execution Invariance** (`cargo test -p drip-core`, `tests/test_multithreading.py`, `tests/test_v1_geo_cluster.py`): Every module enforces $\Delta S = P - \text{ET} - Q_{\text{out}} \pm \epsilon$ (`< 1e-4 m³`), with `< 1e-12` single- vs. multi-thread determinism, bit-identical chunked `xarray` streaming, and `< 1e-11` zero-MPI cluster DAG equivalence.
+2. **Strict Mass Conservation & Execution Invariance** (`cargo test -p drip-hydrology`, `tests/test_multithreading.py`, `tests/test_v1_geo_cluster.py`): Every module enforces $\Delta S = P - \text{ET} - Q_{\text{out}} \pm \epsilon$ (`< 1e-4 m³`), with `< 1e-12` single- vs. multi-thread determinism, bit-identical chunked `xarray` streaming, and `< 1e-11` zero-MPI cluster DAG equivalence.
 3. **Multi-Climate & Operational Regimes** (`tests/test_v1_operational.py`, `tests/test_v1_multiclimate_benchmarks.py`): Six hydroclimatic regimes (alpine snowmelt, humid karst, semi-arid losing stream, agricultural SWAT, managed rule-curve reservoir, and 15-min urban flash flood).
 4. **Empirical Split-Sample & SNOTEL Benchmarks**:
    - **Utah Basin 1 km Gridded VIC (WY 2019–2024)**: 7,258 cells across 4 USGS gauges (out-of-sample WY 2023–2024 flood composite KGE `0.553`; Upper Provo 5Y NSE `0.718`, $r = 0.885$; American Fork 5Y NSE `0.758`, $r = 0.924$) and 6 independent NRCS SNOTEL stations (mean $r = 0.946$, mean NSE `0.702`, Trial Lake NSE `0.912`). See [docs/examples/utah-basin-snotel.md](docs/examples/utah-basin-snotel.md).
@@ -205,7 +205,7 @@ uv run --no-sync mkdocs build --strict
 
 ```bash
 # Run unit and integration tests (including multi-reach 30-day basin simulations)
-cargo test -p drip-core
+cargo test -p drip-hydrology
 ```
 
 ---

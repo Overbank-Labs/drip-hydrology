@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to `drip` (`drip-hydrology` / `drip-core`) are documented in this file.
+All notable changes to `drip` (`drip-hydrology` on PyPI and `crates.io`) are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
@@ -9,7 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
-- **Modular Physically-Based Hydrology Engine (`drip-core`)**:
+- **Modular Physically-Based Hydrology Engine (`drip-hydrology`)**:
   - 12 interchangeable process stages spanning rain/snow partitioning, canopy interception (`Bucket`, `Rutter`, `Gash`, `ModifiedRutter`), snowpack & glacier dynamics (`TempIndex`, `TempIndexRad`, `EnergyBalance2Layer`, `HbvSnow`), evapotranspiration (`PenmanMonteith` FAO-56, `PriestleyTaylor`, `Hargreaves`, `Passthrough`), infiltration (`VicVariableInfiltration`, `GreenAmpt`, `CurveNumber`, `InitialConstant`, `NoahMpSchaake`, `SwatCurveNumber`, `TopmodelSaturation`, `HbvBeta`, `Richards1DFiniteVol`, `WflowSbm`), vadose percolation (`BrooksCorey`, `VanGenuchten`, `LinearBucket`, `SwatStorageRouting`, `WflowSbm`), vadose baseflow (`Arno`, `Topmodel`, `LinearReservoir`, `PowerLaw`, `WflowSbm`), overland transforms (`ScsUnitHydrograph`, `ClarkUnitHydrograph`, `CustomUnitHydrograph`, `SwatSurfaceLag`, `KinematicWave`, `Passthrough`), groundwater (`Passive`, `LinearReservoir`, `NonlinearPowerLaw`, `UnconfinedWaterTable`, `KarstDualPorosity`, `WflowSbm`), 2D lateral subsurface flow (`DarcyNetwork`, `TopographicBoussinesq`), stream–aquifer exchange (`OneWayGaining`, `RiverbedConductance`), and topological DAG reach/reservoir routing (`Muskingum`, `MuskingumCunge`, `KinematicWave`, `LumpedLag`, `ImpulseResponse`, `LevelPoolReservoir`).
   - Canonical model presets: `hec_hms`, `vic`, `wrf_hydro`, `swat`, `topmodel`, `hbv`, and `wflow_sbm`, with sub-grid land-cover mosaic tiles, elevation bands with uniform air-temperature lapsing, monthly LAI/albedo phenology, and per-HRU / per-reach overrides.
   - Strict domain-wide mass-balance auditing ($\Delta S = P - \text{ET} - Q_{\text{out}} \pm \epsilon$, $< 10^{-4}\ \text{m}^3$) with open-boundary accounting (`external_inflow_m3`, `diversion_outflow_m3`, `deep_leakage_m3`).

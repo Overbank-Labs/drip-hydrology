@@ -25,11 +25,11 @@ crate-type = ["cdylib"]
 
 [features]
 default = []
-diff = ["drip-core/diff", "dep:candle-core"]
+diff = ["drip-hydrology/diff", "dep:candle-core"]
 
 [dependencies]
 candle-core = { version = "0.11", optional = true }
-drip-core = { path = "../drip-core" }
+drip-hydrology = { path = "../drip-hydrology" }
 pyo3 = { version = "0.23", features = ["extension-module"] }
 numpy = "0.23"
 rayon = "1.12"

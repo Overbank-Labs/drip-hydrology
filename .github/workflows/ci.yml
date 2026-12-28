@@ -59,7 +59,7 @@ jobs:
         run: uv pip install numpy maturin pytest xarray pandas scipy
 
       - name: Run Rust core tests (lean default build)
-        run: cargo test -p drip-core --verbose
+        run: cargo test -p drip-hydrology --verbose
 
       - name: Build lean default Python wheel
         run: uv run --no-sync maturin develop --release
@@ -69,7 +69,7 @@ jobs:
 
       - name: Run Rust core tests with optional 'diff' feature (Linux py3.11)
         if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.11'
-        run: cargo test -p drip-core --features diff --verbose
+        run: cargo test -p drip-hydrology --features diff --verbose
 
       - name: Build Python wheel with optional 'diff' feature (Linux py3.11)
         if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.11'

@@ -306,7 +306,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "drip-core"
+name = "drip-hydrology"
 version = "0.1.0"
 dependencies = [
  "approx",
@@ -323,7 +323,7 @@ name = "drip-py"
 version = "0.1.0"
 dependencies = [
  "candle-core",
- "drip-core",
+ "drip-hydrology",
  "numpy",
  "pyo3",
  "rayon",
